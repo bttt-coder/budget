@@ -19,7 +19,7 @@ const MONTHS = ['Январь', 'Февраль', 'Март', 'Апрель', '�
 const EVERY = { week: 'Каждую неделю', month: 'Каждый месяц', year: 'Каждый год' };
 
 /* ---------- state ---------- */
-let S = { accounts: [], cats: [], tx: [], rec: [], settings: { curs: ['KGS', 'USD', 'TRY', 'THB', 'EUR', 'RUB'], u: 0 }, rates: { ...FALLBACK }, ratesAt: 0 };
+let S = { accounts: [], cats: [], tx: [], rec: [], rules: [], settings: { curs: ['KGS', 'USD', 'TRY', 'THB', 'EUR', 'RUB'], u: 0 }, rates: { ...FALLBACK }, ratesAt: 0 };
 let L = { pin: null, bio: null, lockMin: 1, hide: false, gClientId: '', lastSync: 0, lastAcc: '' }; // this device only
 let accMap = new Map(), catMap = new Map();
 let view = 'home', month = today().slice(0, 7), repType = 'e', repYear = false, fAcc = '', search = '', open = new Set(), sub = '';
@@ -85,8 +85,8 @@ function runRec() {
 /* ---------- merge (import + sync) ---------- */
 function merge(R) {
   let n = 0;
-  for (const k of ['accounts', 'cats', 'tx', 'rec']) {
-    const m = new Map(S[k].map(x => [x.id, x]));
+  for (const k of ['accounts', 'cats', 'tx', 'rec', 'rules']) {
+    const m = new Map((S[k] || []).map(x => [x.id, x]));
     for (const r of R[k] || []) { const l = m.get(r.id); if (!l || (r.u || 0) > (l.u || 0)) { m.set(r.id, r); n++; } }
     S[k] = [...m.values()];
   }
@@ -108,7 +108,7 @@ function drawNav() {
 function render() {
   reindex(); drawNav();
   const empty = !live(S.accounts).length;
-  $('#main').innerHTML = empty ? vWelcome() : ({ home: vHome, ops: vOps, rep: vRep, subs: vSubs, accs: vAccs, more: vMore, cats: vCats, curs: vCurs, sec: vSec, sync: vSync })[view]();
+  $('#main').innerHTML = empty ? vWelcome() : ({ home: vHome, ops: vOps, rep: vRep, subs: vSubs, accs: vAccs, more: vMore, cats: vCats, curs: vCurs, sec: vSec, sync: vSync, imp: vImp })[view]();
 }
 function txRow(t) {
   const a = accMap.get(t.acc), c = catMap.get(t.cat);
@@ -191,6 +191,7 @@ function setRow(ic, n, s, fn, right) { return `<button class="set" onclick="${fn
 function vMore() {
   return `<div class="h">Ещё</div><div class="card" style="margin:12px 0;padding:4px 14px">
   ${setRow('☁', 'Google Drive', L.lastSync ? 'синхронизировано ' + new Date(L.lastSync).toLocaleString('ru-RU') : 'не настроено', "go('sync')")}
+  ${setRow('🏦', 'Импорт выписки банка', 'MBank (.xls), долларовая карта (.xml)', 'pickStmt()')}
   ${setRow('📥', 'Загрузить файл с данными', '1Money или резервная копия', 'pickFile()')}
   ${setRow('💾', 'Сохранить резервную копию', 'файл со всеми данными', 'exportFile()')}</div>
   <div class="card" style="padding:4px 14px">
@@ -348,7 +349,7 @@ $('#file').onchange = async e => {
   catch (err) { toast('Не удалось прочитать файл: ' + err.message); }
 };
 function exportFile() {
-  const blob = new Blob([JSON.stringify({ format: 'budget-v1', exported: Date.now(), accounts: S.accounts, cats: S.cats, tx: S.tx, rec: S.rec, settings: S.settings })], { type: 'application/json' });
+  const blob = new Blob([JSON.stringify({ format: 'budget-v1', exported: Date.now(), accounts: S.accounts, cats: S.cats, tx: S.tx, rec: S.rec, rules: S.rules || [], settings: S.settings })], { type: 'application/json' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'budget-backup-' + today() + '.json'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 
@@ -417,7 +418,7 @@ async function syncNow(interactive) {
     const list = await (await gFetch(`https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&fields=files(id)&q=${encodeURIComponent(`name='${GFILE}'`)}`)).json();
     const id = list.files?.[0]?.id; let got = 0;
     if (id) got = merge(await (await gFetch(`https://www.googleapis.com/drive/v3/files/${id}?alt=media`)).json());
-    const body = JSON.stringify({ format: 'budget-v1', accounts: S.accounts, cats: S.cats, tx: S.tx, rec: S.rec, settings: S.settings });
+    const body = JSON.stringify({ format: 'budget-v1', accounts: S.accounts, cats: S.cats, tx: S.tx, rec: S.rec, rules: S.rules || [], settings: S.settings });
     if (id) await gFetch(`https://www.googleapis.com/upload/drive/v3/files/${id}?uploadType=media`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body });
     else { const fd = new FormData(); fd.append('metadata', new Blob([JSON.stringify({ name: GFILE, parents: ['appDataFolder'] })], { type: 'application/json' })); fd.append('file', new Blob([body], { type: 'application/json' })); await gFetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart', { method: 'POST', body: fd }); }
     L.lastSync = Date.now(); saveL(); save(true); syncMsg = `Готово. Получено изменений: ${got}.`;
@@ -431,6 +432,7 @@ function scheduleSync() { clearTimeout(syncT); if (gTok && Date.now() < gExp - 6
   try { Object.assign(L, JSON.parse(localStorage.getItem('budget.local') || '{}')); } catch (e) { }
   try { const d = await dbGet('state'); if (d) S = Object.assign(S, d); } catch (e) { toast('Хранилище недоступно: ' + e.message); }
   reindex(); lock(); runRec(); render();
+  $('#stmt').onchange = e => { const f = e.target.files[0]; if (f) onStmtFile(f); };
   if (Date.now() - (S.ratesAt || 0) > 6 * 3600e3) fetchRates();
   addEventListener('resize', () => { clearTimeout(window._r); window._r = setTimeout(drawNav, 200); });
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => { });
