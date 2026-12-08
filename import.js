@@ -158,18 +158,21 @@ function prepImport(st) {
   for (const t of S.tx) { if (t.x || t.t !== 'e' || !t.note) continue; for (const w of t.note.toLowerCase().split(/[^a-zа-яё0-9]+/i)) if (w.length >= 4) { const m = words.get(w) || words.set(w, new Map()).get(w); m.set(t.cat, (m.get(t.cat) || 0) + 1); } }
   const guess = it => {
     const text = (it.merchant + ' ' + it.desc).toLowerCase();
-    for (const r of live(S.rules || [])) if (text.includes(r.kw) && catMap.has(r.cat)) return r.cat;
+    for (const r of live(S.rules || [])) if (text.includes(r.kw) && (r.cat === 'own' || (catMap.has(r.cat) && !catMap.get(r.cat).x && (catMap.get(r.cat).type === 'exp') === (it.dir === 'out')))) return r.cat;
+    if (it.dir === 'in') return '';
     let best = '', bn = 1; for (const w of it.merchant.toLowerCase().split(/[^a-zа-яё0-9]+/i)) { const m = words.get(w); if (m) for (const [c, n] of m) if (n > bn && catMap.has(c) && !catMap.get(c).x) { best = c; bn = n; } }
     if (best) return best;
     for (const [re, names] of GUESS) if (re.test(text)) { const id = byName(expCats, names); if (id) return id; }
-    return defExp;
+    return '';
   };
   for (const it of st.items) {
     it.have = have.has(it.key); const n = dayN(it.d), tt = it.dir === 'out' ? 'e' : 'i';
     const hit = pool.find(p => !p.used && p.t.t === tt && Math.abs(p.t.amt - it.amt) < 0.011 && Math.abs(p.n - n) <= 2);
     if (hit) { hit.used = true; it.dup = true; }
-    it.cat = it.dir === 'out' ? guess(it) : defInc; it.guess = it.cat;
-    it.on = !it.have && !it.dup && !it.own && it.dir === 'out';
+    const g = guess(it); if (g === 'own') it.own = true;
+    it.cat = g && g !== 'own' ? g : ''; it.guess = it.cat;
+    it.q = !it.have && !it.own && (it.dup || !it.cat); // unclear: ask the user
+    it.on = !it.have && !it.own && !it.q;
   }
   const first = last ? iso(new Date(Date.parse(last) + 864e5)) : '';
   IMP = { ...st, acc: acc.id, from: first };
@@ -178,7 +181,9 @@ function prepImport(st) {
 function impList() { return IMP.items.filter(i => !IMP.from || i.d >= IMP.from).sort((a, b) => a.d < b.d ? 1 : a.d > b.d ? -1 : (b.time || '').localeCompare(a.time || '')); }
 function vImp() {
   if (!IMP) return vMore();
-  const list = impList(), a = accMap.get(IMP.acc), n = list.filter(i => i.on).length, sum = list.filter(i => i.on && i.dir === 'out').reduce((s, i) => s + i.amt, 0);
+  const all = impList(), qs = all.filter(i => i.q), list = all.filter(i => !i.q), a = accMap.get(IMP.acc), n = list.filter(i => i.on).length, sum = list.filter(i => i.on).reduce((s, i) => s + (i.dir === 'out' ? i.amt : -i.amt), 0);
+  const qText = i => i.dup ? 'Похоже, это уже записано вручную. Добавить ещё раз?' : i.dir === 'in' ? 'Это доход или вы сами себе закинули?' : /^Перевод/.test(i.merchant) ? 'Перевод человеку — это расход? В какую категорию?' : 'Куда отнести этот расход?';
+  const qBtn = 'background:#2a2a2f;border-radius:10px;padding:8px 12px;font-size:12.5px';
   const cnt = f => list.filter(f).length, opts = t => catOpts(t).map(([v, nm]) => `<option value="${v}">${esc(nm.trim())}</option>`).join(''), oe = opts('exp'), oi = opts('inc');
   const badge = i => i.have ? '<span class="mut">уже загружено</span>' : i.dup ? '<span class="mut">похоже, уже записано</span>' : i.own ? '<span class="mut">перевод себе</span>' : i.dir === 'in' ? '<span class="pos">поступление</span>' : '';
   setTimeout(() => document.querySelectorAll('#main select[data-k]').forEach(s => { const it = IMP.items.find(i => i.key === s.dataset.k); if (it) s.value = it.cat; }), 0);
@@ -187,24 +192,42 @@ function vImp() {
     <div class="fld"><label>В счёт</label><select onchange="IMP.acc=this.value;render()">${accOpts().map(([v, nm]) => `<option value="${v}" ${v === IMP.acc ? 'selected' : ''}>${esc(nm)}</option>`).join('')}</select></div>
     <div class="fld"><label>Начиная с даты</label><input type="date" value="${IMP.from}" onchange="IMP.from=this.value;render()"></div>
   </div>
+  ${qs.length ? `<div class="h" style="font-size:17px;margin:14px 0 8px">Вопросы: ${qs.length}</div>${qs.map(i => `<div class="card" style="margin-bottom:8px;border:1px solid #3a3a40">
+    <div class="r"><b style="min-width:0;overflow:hidden;text-overflow:ellipsis">${esc(i.merchant)}</b><b class="${i.dir === 'in' ? 'pos' : ''}" style="white-space:nowrap">${i.dir === 'in' ? '+' : '−'}${money(i.amt, IMP.cur)}</b></div>
+    <small class="mut" style="display:block;margin:2px 0 8px">${i.d.slice(8)}.${i.d.slice(5, 7)} · ${esc(i.desc.slice(0, 70))}</small>
+    <div style="margin-bottom:8px">${qText(i)}</div>
+    <div class="chips"><select style="${qBtn};border:0;max-width:100%;background:#fff;color:#000;font-weight:600" onchange="impAns('${i.key}','cat',this.value)"><option value="">${i.dir === 'in' ? 'Доход → категория' : 'Расход → категория'}</option>${i.dir === 'out' ? oe : oi}</select>
+    <button style="${qBtn}" onclick="impAns('${i.key}','own')">Это я себе</button><button style="${qBtn}" onclick="impAns('${i.key}','skip')">Не учитывать</button></div></div>`).join('')}
+  <small class="mut" style="display:block;margin:4px 0 14px">Ответ запомню: в следующих выписках такие же операции разнесу сам.</small>` : ''}
   <div class="chips" style="margin-bottom:10px"><span class="pill on">К добавлению: ${n}</span><span class="pill">переводы себе: ${cnt(i => i.own)}</span><span class="pill">уже есть: ${cnt(i => i.have || i.dup)}</span><span class="pill">поступления: ${cnt(i => i.dir === 'in' && !i.own)}</span></div>
   ${a.cur !== IMP.cur ? `<p class="neg">Валюта выписки (${IMP.cur}) не совпадает с валютой счёта (${a.cur}).</p>` : ''}
   <div class="card" style="padding:4px 14px">${list.map(i => `<div class="tx" style="align-items:flex-start"><input type="checkbox" style="width:20px;height:20px;margin-top:8px;flex:none" ${i.on ? 'checked' : ''} ${i.have ? 'disabled' : ''} onchange="impToggle('${i.key}',this.checked)">
     <div class="n" style="white-space:normal">${esc(i.merchant)}<small>${i.d.slice(8)}.${i.d.slice(5, 7)} · ${badge(i) || esc(i.desc.slice(0, 50))}</small>
-    <select data-k="${i.key}" style="margin-top:4px;background:#2a2a2f;border:0;border-radius:8px;padding:5px 6px;max-width:100%;font-size:12.5px" onchange="impCat('${i.key}',this.value)">${i.dir === 'out' ? oe : oi}</select></div>
-    <div class="a ${i.dir === 'in' ? 'pos' : ''}">${i.dir === 'in' ? '+' : '−'}${money(i.amt, IMP.cur)}</div></div>`).join('') || '<p class="mut">Новых операций после последней записи нет. Чтобы увидеть более ранние, измените дату выше.</p>'}</div>
-  <button class="btn" onclick="impSave()">Добавить выбранные: ${n} (−${money(sum, IMP.cur)})</button>
-  <small class="mut" style="display:block;margin-top:8px">Переводы самому себе и уже записанные операции сняты с галочки. Поступления отмечайте вручную, если это доход.</small>`;
+    <select data-k="${i.key}" style="margin-top:4px;background:#2a2a2f;border:0;border-radius:8px;padding:5px 6px;max-width:100%;font-size:12.5px" onchange="impCat('${i.key}',this.value)"><option value="">— категория —</option>${i.dir === 'out' ? oe : oi}</select></div>
+    <div class="a ${i.dir === 'in' ? 'pos' : ''}">${i.dir === 'in' ? '+' : '−'}${money(i.amt, IMP.cur)}</div></div>`).join('') || (qs.length ? '<p class="mut">Ответьте на вопросы выше.</p>' : '<p class="mut">Новых операций после последней записи нет. Чтобы увидеть более ранние, измените дату выше.</p>')}</div>
+  <button class="btn" onclick="impSave()">Добавить: ${n} (−${money(sum, IMP.cur)})${qs.length ? ' · вопросов осталось: ' + qs.length : ''}</button>
+  <small class="mut" style="display:block;margin-top:8px">Переводы самому себе не учитываются. Всё, в чём я не уверен, вынесено в вопросы выше.</small>`;
 }
 function impToggle(k, v) { const it = IMP.items.find(i => i.key === k); if (it) it.on = v; const y = $('#main').scrollTop; render(); $('#main').scrollTop = y; }
 function impCat(k, v) { const it = IMP.items.find(i => i.key === k); if (it) it.cat = v; }
+const impKw = it => it.merchant.toLowerCase().replace(/^перевод:\s*/, '').trim();
+function impRule(kw, cat) { if (kw.length < 3) return; S.rules = S.rules || []; const r = S.rules.find(r => r.kw === kw); if (r) { Object.assign(r, { cat, u: Date.now() }); delete r.x; } else S.rules.push({ id: uid(), kw, cat, u: Date.now() }); }
+// The user's answer to one unclear operation; the same answer goes to the other open questions about the same payee.
+function impAns(k, how, v) {
+  const it = IMP.items.find(i => i.key === k); if (!it || (how === 'cat' && !v)) return;
+  const kw = impKw(it), same = how === 'skip' || it.dup ? [it] : IMP.items.filter(i => i.q && !i.dup && i.dir === it.dir && impKw(i) === kw);
+  for (const i of same) { i.q = false; if (how === 'cat') { i.cat = v; i.guess = v; i.on = true; } else { i.on = false; if (how === 'own') i.own = true; } }
+  if (how !== 'skip' && !it.dup) { impRule(kw, how === 'own' ? 'own' : v); save(); }
+  const y = $('#main').scrollTop; render(); $('#main').scrollTop = y;
+  if (same.length > 1) toast('Так же отвечено ещё на ' + (same.length - 1));
+}
 function impSave() {
   const list = impList().filter(i => i.on && !i.have), a = accMap.get(IMP.acc); if (!list.length) return toast('Ничего не выбрано');
-  if (list.some(i => !i.cat)) return toast('У каждой операции должна быть категория');
+  if (list.some(i => !i.cat)) return toast('У каждой отмеченной операции должна быть категория');
   S.rules = S.rules || [];
   for (const i of list) {
     S.tx.push({ id: i.key, t: i.dir === 'out' ? 'e' : 'i', d: i.d, ts: Date.parse(i.d + 'T' + (/^\d\d:\d\d$/.test(i.time) ? i.time : '12:00')), acc: IMP.acc, amt: r2(i.amt), cat: i.cat, k: r2(conv(i.amt, a.cur, BASE)), note: i.merchant, src: IMP.bank, u: Date.now() });
-    if (i.dir === 'out' && i.cat !== i.guess) { const kw = i.merchant.toLowerCase().replace(/^перевод:\s*/, ''); if (kw.length >= 3) { const r = S.rules.find(r => r.kw === kw); if (r) Object.assign(r, { cat: i.cat, u: Date.now(), x: undefined }); else S.rules.push({ id: uid(), kw, cat: i.cat, u: Date.now() }); } }
+    if (i.cat !== i.guess) impRule(impKw(i), i.cat);
   }
   save(); const n = list.length; IMP = null; view = 'ops'; month = today().slice(0, 7); render(); toast('Добавлено операций: ' + n);
 }
