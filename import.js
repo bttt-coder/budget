@@ -63,7 +63,7 @@ function readBiff(buf) {
 }
 
 /* ---------- parsing statements into plain items ---------- */
-const OWN_DEFAULT = ['бахром т', 'турсунов', 'tursunov', 'умурзакова', 'umurzakova', 'фарида у'];
+const OWN_DEFAULT = []; // the owner's own names live in the app settings (S.settings.own), never in the code
 function amtOf(v) {
   if (typeof v === 'number') return v;
   let s = String(v).replace(/[^\d,.\-]/g, ''); const c = s.lastIndexOf(','), d = s.lastIndexOf('.');
@@ -119,18 +119,54 @@ function parseXml(text, own) {
   return out.sort((a, b) => b.items.length - a.items.length)[0];
 }
 
+/* Demir Bank PDF. pages = [[{x, y, w, s}]] text pieces with positions (from pdf.js). */
+function demirJoin(items) {
+  const maxW = Math.max(1, ...items.map(i => i.w)); let out = '';
+  for (const i of items.slice().sort((a, b) => b.y - a.y || a.x - b.x)) { const s = i.s.trim(); if (!s) continue; out += s + (!/\s/.test(s) && i.w >= 0.9 * i.colW ? '' : ' '); }
+  return out.replace(/\s+/g, ' ').trim();
+}
+function parseDemir(pages, own) {
+  const head = pages[0] || [], below = label => { const h = head.find(i => i.s.trim() === label); if (!h) return ''; const c = head.filter(i => Math.abs(i.x - h.x) < 3 && i.y < h.y).sort((a, b) => b.y - a.y)[0]; return c ? c.s.trim() : ''; };
+  const cur = /^[A-Z]{3}$/.test(below('КОД ВАЛЮТЫ:')) ? below('КОД ВАЛЮТЫ:') : 'KGS', acct = below('ВНЕШНИЙ НОМЕР СЧЕТА:') || below('НОМЕР СЧЕТА:');
+  own = [...own, ...below('ИМЯ:').toLowerCase().split(/\s+/).filter(w => w.length >= 5)];
+  const col = i => i.x < 25 ? 'n' : i.x < 85 ? 'd' : i.x < 145 ? 'v' : i.x < 200 ? 'type' : i.x < 275 ? 'who' : i.x < 355 ? 'desc' : i.x < 455 ? 'amt' : 'bal';
+  const colW = {}; for (const pg of pages) for (const i of pg) { const c = col(i); if (i.w > (colW[c] || 0)) colW[c] = i.w; }
+  const rows = [];
+  pages.forEach((pg, pi) => {
+    const DT = /(\d\d)-(\d\d)-(\d{4})$/, dateAt = i => (/^\d+\s+\d\d-\d\d-\d{4}$/.test(i.s.trim()) ? i.s : (pg.find(j => col(j) === 'd' && Math.abs(j.y - i.y) <= 2 && /^\d\d-\d\d-\d{4}$/.test(j.s.trim())) || { s: '' }).s).trim().match(DT);
+    const anchors = pg.filter(i => col(i) === 'n' && /^\d+(\s+\d\d-\d\d-\d{4})?$/.test(i.s.trim()) && dateAt(i)).sort((a, b) => b.y - a.y);
+    const mine = anchors.map(a => { const r = { y: a.y, date: dateAt(a), items: [] }; rows.push(r); return r; });
+    for (const i of pg) { const k = mine.findIndex(r => i.y <= r.y + 5), last = k < 0 ? -1 : mine.length - 1 - mine.slice().reverse().findIndex(r => i.y <= r.y + 5); const r = last >= 0 ? mine[last] : (pi > 0 && rows.length > mine.length ? rows[rows.length - mine.length - 1] : null); if (r) r.items.push({ ...i, colW: colW[col(i)], near: last >= 0 && Math.abs(i.y - mine[last].y) <= 2 }); }
+  });
+  if (!rows.length) throw new Error('не нашёл таблицу операций');
+  const items = [];
+  for (const r of rows) {
+    const of = c => r.items.filter(i => col(i) === c), d = r.date, amt = amtOf((of('amt').find(i => i.near) || { s: '' }).s); if (!d || !amt) continue;
+    const time = (of('d').find(i => /^\d\d:\d\d$/.test(i.s.trim()))?.s || '').trim(), type = demirJoin(of('type')), desc = demirJoin(of('desc')), dir = amt < 0 ? 'out' : 'in';
+    let merchant, who = '', orig, m;
+    if ((m = desc.match(/по QR\s+коду\s+(.+?)\s+получателя/i))) { const snd = (desc.match(/Отправитель:\s*(.+)$/) || [])[1] || ''; who = dir === 'out' ? m[1] : snd; merchant = dir === 'out' ? m[1] : 'От: ' + (snd || m[1]); }
+    else if (/\d{6}\*{6}\d{2}/.test(desc)) {
+      merchant = desc.split(/,\s*\d{6}\*/)[0].replace(/\s\+?\d{8,}/g, '').replace(/\s[A-Z]{2}$/, '').trim();
+      if ((m = desc.match(/,\s*([\d\s]*[.,]?\d*)\s*([A-Z]{3})\s*$/)) && m[2] !== cur && amtOf(m[1]) > 0) orig = { a: amtOf(m[1]), c: m[2] };
+    } else merchant = (desc.replace(/\s*\|.*$/, '') || type).slice(0, 60);
+    items.push({ d: `${d[3]}-${d[2]}-${d[1]}`, time, dir, amt: Math.abs(amt), desc: (type ? type + ': ' : '') + desc, merchant, orig,
+      own: /MBANK|E-?WALLET|между (своими )?счетами|Пополнение (счета|карты)/i.test(desc) || (!!who && isOwn(who, own)) });
+  }
+  return { bank: 'Demir', cur, acct, items: keyed('demir', acct, items) };
+}
+
 /* ---------- category guessing ---------- */
 const GUESS = [
   [/yandex\.?go scooter|scooter|самокат/i, ['Scooter']], [/glovo|yandex eda|dodo|kfc|burger|pizza|пицц|кафе|cafe|coffee|кофе|restaurant|ресторан/i, ['Fast food', 'Restaurant']],
   [/yandex\.?\s?go|taxi|такси|namba/i, ['Taxi']], [/wildberries|taobao|ozon|aliexpress|lalafo/i, ['Shopping']],
   [/globus|vkus market|narodn|народный|frunze|фрунзе|market|маркет|konbini|shoro|азия|tokoch/i, ['Groceries']], [/apteka|аптека|pharm/i, ['Pills', 'Health']],
-  [/avtomoyka|автомойк|pena|парковк|parking|азс|gazprom/i, ['Car']], [/megacom|мегаком|beeline|nur telecom/i, ['Mobile']], [/saima|aknet|megaline|интернет/i, ['Internet']],
-  [/airbnb|booking|agoda|hotel|отель/i, ['Vacation']], [/wingie|pegasus|airlines|aviasales|turkish air|ajet/i, ['Airplane']], [/upwork/i, ['Fees']],
+  [/avtomoyka|автомойк|парковк|parking|азс|gazprom/i, ['Car']], [/megacom|мегаком|beeline|nur telecom/i, ['Mobile']], [/saima|aknet|megaline|интернет/i, ['Internet']],
+  [/airbnb|booking|agoda|hotel|отель/i, ['Vacation']], [/wingie|pegasus|airlines|aviasales|turkish air|ajet/i, ['Airplane']], [/upwork/i, ['YouTube Video Editing', 'Fees']],
   [/mykid|детский сад|kindergarten/i, ['Kindergarten']], [/бытовая химия/i, ['Washing and cleaning']], [/gym|fitness|hevy/i, ['Sport']],
   [/adobe|topaz|cloudflare|workspace|higgsfield|elevenlabs|artlist|vidiq|trello|openai|chatgpt|spotify|google|canva|envato|capcut|anthropic|claude/i, ['Software']], [/комисси/i, ['Fees']]
 ];
 
-if (typeof module !== 'undefined') module.exports = { readBiff, parseMbank, parseXml, amtOf, GUESS, OWN_DEFAULT };
+if (typeof module !== 'undefined') module.exports = { readBiff, parseMbank, parseXml, parseDemir, amtOf, GUESS, OWN_DEFAULT };
 
 /* ---------- import screen (browser only; uses the app's globals) ---------- */
 let IMP = null;
@@ -141,10 +177,17 @@ async function onStmtFile(f) {
     let st;
     if (name.endsWith('.xml')) st = parseXml(await f.text(), own);
     else if (name.endsWith('.xls')) st = parseMbank(readBiff(await f.arrayBuffer()), own);
-    else if (name.endsWith('.pdf')) return toast('PDF-выписки пока не читаются — нужен Excel или XML');
+    else if (name.endsWith('.pdf')) { toast('Читаю PDF…'); st = parseDemir(await readPdf(await f.arrayBuffer()), own); }
     else return toast('Этот формат пока не поддерживается');
     prepImport(st);
   } catch (e) { toast('Не удалось прочитать выписку: ' + e.message); }
+}
+// Text pieces with positions from a PDF. pdf.js is loaded only when a PDF is picked.
+async function readPdf(buf) {
+  const pdfjs = await import('./pdf.min.mjs'); pdfjs.GlobalWorkerOptions.workerSrc = 'pdf.worker.min.mjs';
+  const doc = await pdfjs.getDocument({ data: new Uint8Array(buf) }).promise, pages = [];
+  for (let p = 1; p <= doc.numPages; p++) { const tc = await (await doc.getPage(p)).getTextContent(); pages.push(tc.items.filter(i => i.str && i.str.trim()).map(i => ({ x: i.transform[4], y: i.transform[5], w: i.width, s: i.str }))); }
+  return pages;
 }
 function prepImport(st) {
   reindex();
@@ -160,7 +203,7 @@ function prepImport(st) {
     const text = (it.merchant + ' ' + it.desc).toLowerCase();
     for (const r of live(S.rules || [])) if (text.includes(r.kw) && (r.cat === 'own' || (catMap.has(r.cat) && !catMap.get(r.cat).x && (catMap.get(r.cat).type === 'exp') === (it.dir === 'out')))) return r.cat;
     if (it.dir === 'in') return '';
-    let best = '', bn = 1; for (const w of it.merchant.toLowerCase().split(/[^a-zа-яё0-9]+/i)) { const m = words.get(w); if (m) for (const [c, n] of m) if (n > bn && catMap.has(c) && !catMap.get(c).x) { best = c; bn = n; } }
+    let best = '', bn = 1; for (const w of it.merchant.toLowerCase().split(/[^a-zа-яё0-9]+/i)) { const m = words.get(w); if (m) { let tot = 0; for (const n of m.values()) tot += n; for (const [c, n] of m) if (n > bn && n >= 3 && n / tot >= 0.6 && catMap.has(c) && !catMap.get(c).x) { best = c; bn = n; } } }
     if (best) return best;
     for (const [re, names] of GUESS) if (re.test(text)) { const id = byName(expCats, names); if (id) return id; }
     return '';
@@ -226,7 +269,7 @@ function impSave() {
   if (list.some(i => !i.cat)) return toast('У каждой отмеченной операции должна быть категория');
   S.rules = S.rules || [];
   for (const i of list) {
-    S.tx.push({ id: i.key, t: i.dir === 'out' ? 'e' : 'i', d: i.d, ts: Date.parse(i.d + 'T' + (/^\d\d:\d\d$/.test(i.time) ? i.time : '12:00')), acc: IMP.acc, amt: r2(i.amt), cat: i.cat, k: r2(conv(i.amt, a.cur, BASE)), note: i.merchant, src: IMP.bank, u: Date.now() });
+    S.tx.push({ id: i.key, t: i.dir === 'out' ? 'e' : 'i', d: i.d, ts: Date.parse(i.d + 'T' + (/^\d\d:\d\d$/.test(i.time) ? i.time : '12:00')), acc: IMP.acc, amt: r2(i.amt), cat: i.cat, k: r2(conv(i.amt, a.cur, BASE)), note: i.merchant, ...(i.orig ? { orig: i.orig } : {}), src: IMP.bank, u: Date.now() });
     if (i.cat !== i.guess) impRule(impKw(i), i.cat);
   }
   save(); const n = list.length; IMP = null; view = 'ops'; month = today().slice(0, 7); render(); toast('Добавлено операций: ' + n);
