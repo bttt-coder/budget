@@ -99,7 +99,15 @@ function merge(R) {
 /* ---------- UI shell ---------- */
 let toastT = 0;
 function toast(m) { const t = $('#toast'); t.textContent = m; t.style.display = 'block'; clearTimeout(toastT); toastT = setTimeout(() => t.style.display = 'none', 2600); }
-function go(v, s) { view = v; sub = s || ''; render(); $('#main').scrollTop = 0; }
+// Screens and sheets are history entries, so the phone's Back button steps back instead of leaving the app.
+let popSkip = false;
+function go(v, s) { const ch = v !== view || (s || '') !== sub; view = v; sub = s || ''; if (ch) history.pushState({ v: view, s: sub }, ''); render(); $('#main').scrollTop = 0; }
+function sheetOpen() { const el = $('#sheet'); if (!el.classList.contains('on')) { el.classList.add('on'); history.pushState({ sheet: 1, v: view, s: sub }, ''); } }
+addEventListener('popstate', e => {
+  if (popSkip) { popSkip = false; return; }
+  if ($('#sheet').classList.contains('on')) return closeSheet(true);
+  const st = e.state || {}; view = st.v || 'home'; sub = st.s || ''; if (view === 'imp' && !IMP) view = 'more'; render();
+});
 function drawNav() {
   const items = [['home', '⌂', 'Главная'], ['ops', '☰', 'Операции'], ['+', '+', 'Добавить'], ['rep', '◔', 'Отчёты'], ['subs', '🔁', 'Подписки', 1], ['debts', '🤝', 'Долги', 1], ['accs', '💳', 'Счета', 1], ['more', '⋯', 'Ещё']];
   $('#nav').innerHTML = '<div class="brand">T-Money</div>' + items.map(([v, ic, n, desk]) => v === '+'
@@ -230,10 +238,10 @@ function form(title, fields, onSave, onDelete, delLabel) {
     ? `<select data-k="${f.k}">${f.options.map(([v, n]) => `<option value="${esc(v)}" ${String(v) === String(f.value) ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>`
     : `<input data-k="${f.k}" type="${f.type || 'text'}" ${f.mode ? `inputmode="${f.mode}"` : ''} value="${esc(f.value ?? '')}" placeholder="${esc(f.ph || '')}">`}</div>`).join('')}</div>
   <button class="btn" onclick="formSave()">Сохранить</button>${onDelete ? `<button class="btn dng" onclick="formDel()">${esc(delLabel || 'Удалить')}</button>` : ''}`;
-  $('#sheet').classList.add('on');
+  sheetOpen();
 }
 function formSave() { const v = {}; document.querySelectorAll('#sheetBody [data-k]').forEach(e => v[e.dataset.k] = e.value); formCb(v); }
-function closeSheet() { $('#sheet').classList.remove('on'); $('#sheetBody').innerHTML = ''; }
+function closeSheet(pop) { const was = $('#sheet').classList.contains('on'); $('#sheet').classList.remove('on'); $('#sheetBody').innerHTML = ''; if (was && !pop && history.state?.sheet) { popSkip = true; history.back(); } }
 const curOpts = () => [...new Set([BASE, 'USD', ...S.settings.curs, ...S.accounts.map(a => a.cur), 'ETH', 'BTC', 'USDT'])].map(c => [c, c]);
 const accOpts = () => live(S.accounts).sort(byOrder).map(a => [a.id, a.name]);
 function catOpts(type) { const all = live(S.cats).filter(c => c.type === type), out = []; for (const p of all.filter(c => !c.parent || !catMap.has(c.parent)).sort(byOrder)) { out.push([p.id, p.name]); for (const c of all.filter(c => c.parent === p.id).sort(byOrder)) out.push([c.id, '   ' + p.name + ' / ' + c.name]); } return out; }
@@ -308,7 +316,7 @@ function drawTx() {
     ${!F.id && F.t === 'e' ? `<div class="fld"><label>🔁 Повторять</label><select onchange="F.rep=this.value">${[['', 'Нет'], ...Object.entries(EVERY)].map(([v, n]) => `<option value="${v}" ${v === F.rep ? 'selected' : ''}>${n}</option>`).join('')}</select></div>` : ''}
   </div>
   <button class="btn" onclick="saveTx()">Сохранить</button>${F.id ? '<button class="btn dng" onclick="delTx()">Удалить</button>' : ''}`;
-  $('#sheet').classList.add('on'); recalc();
+  sheetOpen(); recalc();
 }
 function fset(k, v) {
   if (k === 'acc') { const was = accMap.get(F.acc).cur; F.acc = v; if (F.cur === was || F.t === 'x') F.cur = accMap.get(v).cur; F.manual = F.manualTo = false; }
