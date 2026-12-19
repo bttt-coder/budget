@@ -394,22 +394,20 @@ document.addEventListener('visibilitychange', () => {
 });
 
 /* ---------- Google Drive sync ---------- */
-const SCOPE = 'https://www.googleapis.com/auth/drive.appdata', GFILE = 'budget-data.json';
+const SCOPE = 'https://www.googleapis.com/auth/drive.appdata', GFILE = 'budget-data.json', G_CLIENT = '161836127475-o47627ber83m7ut06g9q6ur2rp63v9s4.apps.googleusercontent.com';
 let gTok = null, gExp = 0, syncing = false, syncT = 0, syncMsg = '';
 function vSync() {
   return `<div class="r"><button class="pill" onclick="go('more')">‹ Назад</button><b>Google Drive</b><span style="width:60px"></span></div>
-  <div class="card" style="margin:14px 0;padding:2px 14px"><div class="fld"><label>Client ID</label><input value="${esc(L.gClientId)}" placeholder="…apps.googleusercontent.com" onchange="L.gClientId=this.value.trim();saveL()"></div></div>
-  <button class="btn" onclick="syncNow(true)">Синхронизировать</button>
+  <button class="btn" style="margin-top:18px" onclick="syncNow(true)">Войти в Google и синхронизировать</button>
   <p class="mut">${esc(syncMsg) || (L.lastSync ? 'Последняя синхронизация: ' + new Date(L.lastSync).toLocaleString('ru-RU') : 'Ещё не синхронизировалось.')}</p>
-  <small class="mut">Данные хранятся в скрытой папке этого приложения на вашем Google Drive. Client ID создаётся один раз в Google Cloud Console и вводится на каждом устройстве.</small>`;
+  <small class="mut">Данные хранятся в скрытой папке этого приложения на вашем Google Drive. Войдите в один и тот же аккаунт Google на телефоне и на компьютере — данные объединятся.</small>`;
 }
 function loadGis() { return new Promise((res, rej) => { if (window.google?.accounts?.oauth2) return res(); const s = document.createElement('script'); s.src = 'https://accounts.google.com/gsi/client'; s.onload = res; s.onerror = () => rej(new Error('нет связи с Google')); document.head.appendChild(s); }); }
 async function gToken(interactive) {
   if (gTok && Date.now() < gExp - 60000) return gTok;
   if (!interactive) throw new Error('нужен вход в Google');
-  if (!L.gClientId) throw new Error('введите Client ID');
   await loadGis();
-  return new Promise((res, rej) => google.accounts.oauth2.initTokenClient({ client_id: L.gClientId, scope: SCOPE, callback: r => { if (r.access_token) { gTok = r.access_token; gExp = Date.now() + (r.expires_in || 3600) * 1000; res(gTok); } else rej(new Error(r.error || 'вход отменён')); }, error_callback: e => rej(new Error(e.message || e.type || 'вход отменён')) }).requestAccessToken({ prompt: '' }));
+  return new Promise((res, rej) => google.accounts.oauth2.initTokenClient({ client_id: L.gClientId || G_CLIENT, scope: SCOPE, callback: r => { if (r.access_token) { gTok = r.access_token; gExp = Date.now() + (r.expires_in || 3600) * 1000; res(gTok); } else rej(new Error(r.error || 'вход отменён')); }, error_callback: e => rej(new Error(e.message || e.type || 'вход отменён')) }).requestAccessToken({ prompt: '' }));
 }
 async function gFetch(url, opt = {}) { const r = await fetch(url, { ...opt, headers: { Authorization: 'Bearer ' + gTok, ...(opt.headers || {}) } }); if (!r.ok) throw new Error('Google Drive ответил ' + r.status); return r; }
 async function syncNow(interactive) {
