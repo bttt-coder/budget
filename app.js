@@ -118,7 +118,7 @@ function drawNav() {
 function render() {
   reindex(); drawNav();
   const empty = !live(S.accounts).length;
-  $('#main').innerHTML = empty ? vWelcome() : ({ home: vHome, ops: vOps, rep: vRep, subs: vSubs, accs: vAccs, more: vMore, cats: vCats, curs: vCurs, sec: vSec, sync: vSync, imp: vImp, debts: vDebts })[view]();
+  $('#main').innerHTML = empty && view !== 'sync' ? vWelcome() : ({ home: vHome, ops: vOps, rep: vRep, subs: vSubs, accs: vAccs, more: vMore, cats: vCats, curs: vCurs, sec: vSec, sync: vSync, imp: vImp, debts: vDebts })[view]();
 }
 function txRow(t) {
   const a = accMap.get(t.acc), c = catMap.get(t.cat);
@@ -410,7 +410,7 @@ document.addEventListener('visibilitychange', () => {
 const SCOPE = 'https://www.googleapis.com/auth/drive.appdata', GFILE = 'budget-data.json', G_CLIENT = '161836127475-o47627ber83m7ut06g9q6ur2rp63v9s4.apps.googleusercontent.com';
 let gTok = null, gExp = 0, syncing = false, syncT = 0, syncMsg = '';
 function vSync() {
-  return `<div class="r"><button class="pill" onclick="go('more')">‹ Назад</button><b>Google Drive</b><span style="width:60px"></span></div>
+  return `<div class="r"><button class="pill" onclick="go(live(S.accounts).length ? 'more' : 'home')">‹ Назад</button><b>Google Drive</b><span style="width:60px"></span></div>
   <button class="btn" style="margin-top:18px" onclick="syncNow(true)">Войти в Google и синхронизировать</button>
   <p class="mut">${esc(syncMsg) || (L.lastSync ? 'Последняя синхронизация: ' + new Date(L.lastSync).toLocaleString('ru-RU') : 'Ещё не синхронизировалось.')}</p>
   <small class="mut">Данные хранятся в скрытой папке этого приложения на вашем Google Drive. Войдите в один и тот же аккаунт Google на телефоне и на компьютере — данные объединятся.</small>`;
