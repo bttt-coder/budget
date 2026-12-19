@@ -16,6 +16,8 @@ const CRYPTO = { ETH: 'ethereum', BTC: 'bitcoin', USDT: 'tether', SOL: 'solana',
 const FALLBACK = { USD: 1, KGS: 87.45, EUR: 0.86, TRY: 43, THB: 33, RUB: 80, KZT: 520, ETH: 1 / 3000, BTC: 1 / 90000, USDT: 1 };
 const PALETTE = ['#3ddc84', '#5b8cff', '#f472b6', '#fbbf24', '#a78bfa', '#fb7185', '#22d3ee', '#8b8b93'];
 const MONTHS = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь', 'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'];
+// Debts: [label, effect on the account, effect on "they owe me"]. Not expenses and not income.
+const DEBT = { l: ['Дал в долг', -1, 1], r: ['Мне вернули', 1, -1], b: ['Взял в долг', 1, -1], p: ['Вернул долг', -1, 1] };
 const EVERY = { week: 'Каждую неделю', month: 'Каждый месяц', year: 'Каждый год' };
 
 /* ---------- state ---------- */
@@ -40,7 +42,7 @@ function num(n, cur) { return new Intl.NumberFormat('ru-RU', { maximumFractionDi
 function money(n, cur) { return L.hide ? '•••' : num(n, cur) + ' ' + sym(cur); }
 function balances() {
   const b = new Map(S.accounts.map(a => [a.id, a.initial || 0]));
-  for (const t of S.tx) { if (t.x) continue; b.set(t.acc, (b.get(t.acc) || 0) + (t.t === 'i' ? t.amt : -t.amt)); if (t.t === 'x') b.set(t.to, (b.get(t.to) || 0) + t.toAmt); }
+  for (const t of S.tx) { if (t.x) continue; b.set(t.acc, (b.get(t.acc) || 0) + (t.t === 'i' || DEBT[t.t]?.[1] > 0 ? t.amt : -t.amt)); if (t.t === 'x') b.set(t.to, (b.get(t.to) || 0) + t.toAmt); }
   return b;
 }
 function catName(id) { const c = catMap.get(id); if (!c) return 'Без категории'; const p = c.parent && catMap.get(c.parent); return p ? p.name + ' / ' + c.name : c.name; }
@@ -99,7 +101,7 @@ let toastT = 0;
 function toast(m) { const t = $('#toast'); t.textContent = m; t.style.display = 'block'; clearTimeout(toastT); toastT = setTimeout(() => t.style.display = 'none', 2600); }
 function go(v, s) { view = v; sub = s || ''; render(); $('#main').scrollTop = 0; }
 function drawNav() {
-  const items = [['home', '⌂', 'Главная'], ['ops', '☰', 'Операции'], ['+', '+', 'Добавить'], ['rep', '◔', 'Отчёты'], ['subs', '🔁', 'Подписки', 1], ['accs', '💳', 'Счета', 1], ['more', '⋯', 'Ещё']];
+  const items = [['home', '⌂', 'Главная'], ['ops', '☰', 'Операции'], ['+', '+', 'Добавить'], ['rep', '◔', 'Отчёты'], ['subs', '🔁', 'Подписки', 1], ['debts', '🤝', 'Долги', 1], ['accs', '💳', 'Счета', 1], ['more', '⋯', 'Ещё']];
   $('#nav').innerHTML = '<div class="brand">T-Money</div>' + items.map(([v, ic, n, desk]) => v === '+'
     ? `<button class="fabb" onclick="openTx()"><b class="fab">+</b><span>${n}</span></button>`
     : `<button class="${desk ? 'desk ' : ''}${view === v ? 'on' : ''}" onclick="go('${v}')"><b>${ic}</b>${n}</button>`).join('');
@@ -108,10 +110,11 @@ function drawNav() {
 function render() {
   reindex(); drawNav();
   const empty = !live(S.accounts).length;
-  $('#main').innerHTML = empty ? vWelcome() : ({ home: vHome, ops: vOps, rep: vRep, subs: vSubs, accs: vAccs, more: vMore, cats: vCats, curs: vCurs, sec: vSec, sync: vSync, imp: vImp })[view]();
+  $('#main').innerHTML = empty ? vWelcome() : ({ home: vHome, ops: vOps, rep: vRep, subs: vSubs, accs: vAccs, more: vMore, cats: vCats, curs: vCurs, sec: vSec, sync: vSync, imp: vImp, debts: vDebts })[view]();
 }
 function txRow(t) {
   const a = accMap.get(t.acc), c = catMap.get(t.cat);
+  if (DEBT[t.t]) return `<button class="tx" onclick="editDebt('${t.id}')"><div class="i">🤝</div><div class="n">${DEBT[t.t][0]}: ${esc(t.who)}<small>${esc([t.note, a?.name].filter(Boolean).join(' · '))}</small></div><div class="a ${DEBT[t.t][1] > 0 ? 'pos' : ''}">${DEBT[t.t][1] > 0 ? '+' : '−'}${money(t.amt, a?.cur)}</div></button>`;
   if (t.t === 'x') { const b = accMap.get(t.to); return `<button class="tx" onclick="openTx('${t.id}')"><div class="i">⇄</div><div class="n">${esc(a?.name)} → ${esc(b?.name)}<small>${esc(t.note || 'Обмен')}</small></div><div class="a">${money(t.amt, a?.cur)}<small>${money(t.toAmt, b?.cur)}</small></div></button>`; }
   const subl = [t.orig ? num(t.orig.a, t.orig.c) + ' ' + sym(t.orig.c) : '', t.note, a?.name, t.rid ? '🔁' : ''].filter(Boolean).join(' · ');
   return `<button class="tx" onclick="openTx('${t.id}')"><div class="i">${c?.icon || '•'}</div><div class="n">${esc(catName(t.cat))}<small>${esc(subl)}</small></div><div class="a ${t.t === 'i' ? 'pos' : ''}">${t.t === 'i' ? '+' : '−'}${money(t.amt, a?.cur)}</div></button>`;
@@ -139,7 +142,7 @@ function vHome() {
   const last = sortedTx().filter(t => t.d <= today()).slice(0, 8);
   return `<div class="r"><span class="pill">${MONTHS[+m.slice(5) - 1]}: −${money(spent, BASE)}</span><button class="mut" onclick="go('sync')">${L.lastSync ? '☁ синхронизировано' : '☁ не настроено'}</button></div>
   <div style="text-align:center;margin:26px 0 6px"><div class="mut">Всего</div><div class="big">${money(total, BASE)}</div><div class="pill" style="margin-top:8px">≈ ${money(conv(total, BASE, 'USD'), 'USD')}</div></div>
-  <div class="quick"><button onclick="openTx(null,'e')"><div class="fab">+</div><small>Расход</small></button><button onclick="openTx(null,'x')"><div class="fab dark">⇄</div><small>Обмен</small></button><button onclick="openTx(null,'i')"><div class="fab dark">↓</div><small>Доход</small></button></div>
+  <div class="quick"><button onclick="openTx(null,'e')"><div class="fab">+</div><small>Расход</small></button><button onclick="openTx(null,'x')"><div class="fab dark">⇄</div><small>Обмен</small></button><button onclick="openTx(null,'i')"><div class="fab dark">↓</div><small>Доход</small></button><button onclick="go('debts')"><div class="fab dark" style="font-size:20px">🤝</div><small>Долги</small></button></div>
   <div class="scroll" style="margin-bottom:14px">${accs.map((a, i) => `<button class="card ${i ? '' : 'grad'}" style="min-width:150px;flex:1;text-align:left" onclick="editAcc('${a.id}')"><small ${i ? 'class="mut"' : ''}>${esc(a.name)}</small><div style="font-weight:700;font-size:17px;margin-top:2px">${money(bal.get(a.id), a.cur)}</div></button>`).join('')}</div>
   <div class="cols"><div class="card" style="padding:4px 14px;margin-bottom:14px">${last.map(txRow).join('') || '<p class="mut">Пока нет операций. Нажмите «+», чтобы добавить первую.</p>'}</div>
   <div>${recs.length ? `<div class="card" style="padding:10px 14px"><div class="r"><b>Ближайшие подписки</b><button class="mut" onclick="go('subs')">все ›</button></div>${recs.map(recRow).join('')}</div>` : ''}</div></div>`;
@@ -148,7 +151,7 @@ function recRow(r) { const a = accMap.get(r.acc), [, m, d] = r.next.split('-'); 
 function vOps() {
   const accs = live(S.accounts).sort(byOrder), q = search.trim().toLowerCase();
   let list = sortedTx().filter(t => (!fAcc || t.acc === fAcc || t.to === fAcc));
-  list = q ? list.filter(t => (t.note || '').toLowerCase().includes(q) || catName(t.cat).toLowerCase().includes(q)).slice(0, 300) : list.filter(t => t.d.startsWith(month));
+  list = q ? list.filter(t => (t.note || '').toLowerCase().includes(q) || (t.who || '').toLowerCase().includes(q) || catName(t.cat).toLowerCase().includes(q)).slice(0, 300) : list.filter(t => t.d.startsWith(month));
   let html = '', day = '';
   for (const t of list) { if (t.d !== day) { day = t.d; const [y, m, d] = day.split('-'); html += `<div class="day">${+d} ${MONTHS[+m - 1].toLowerCase()} ${y}${day === today() ? ' · сегодня' : ''}</div>`; } html += txRow(t); }
   return `<div class="h">Операции</div><input class="search" placeholder="Поиск по заметкам и категориям" value="${esc(search)}" oninput="search=this.value;clearTimeout(window._s);window._s=setTimeout(()=>{render();const e=document.querySelector('.search');e.focus();e.setSelectionRange(e.value.length,e.value.length)},350)">
@@ -197,6 +200,7 @@ function vMore() {
   ${setRow('💾', 'Сохранить резервную копию', 'файл со всеми данными', 'exportFile()')}</div>
   <div class="card" style="padding:4px 14px">
   ${setRow('💳', 'Счета', live(S.accounts).length + ' шт.', "go('accs')")}
+  ${setRow('🤝', 'Долги', debtSummary() || 'никто не должен', "go('debts')")}
   ${setRow('🔁', 'Подписки', live(S.rec).filter(r => r.active).length + ' активных', "go('subs')")}
   ${setRow('🗂', 'Категории', live(S.cats).length + ' шт.', "go('cats')")}
   ${setRow('💱', 'Валюты и курсы', S.ratesAt ? 'обновлены ' + new Date(S.ratesAt).toLocaleDateString('ru-RU') : 'курсы примерные — нет связи', "go('curs')")}
@@ -269,6 +273,7 @@ let F = null;
 function openTx(id, type) {
   reindex(); const accs = live(S.accounts).sort(byOrder); if (!accs.length) return toast('Сначала добавьте счёт');
   const t = id && S.tx.find(x => x.id === id);
+  if (t && DEBT[t.t]) return editDebt(id);
   if (t) F = { id, t: t.t, acc: t.acc, cur: t.orig ? t.orig.c : accMap.get(t.acc).cur, amount: t.orig ? t.orig.a : t.amt, debit: t.amt, manual: !!t.orig, to: t.to || '', toAmt: t.toAmt ?? '', manualTo: true, cat: t.cat || '', d: t.d, note: t.note || '', rep: '', all: false, old: t };
   else { const a = accs.find(x => x.id === L.lastAcc) || accs[0]; F = { id: null, t: type || 'e', acc: a.id, cur: a.cur, amount: '', debit: '', manual: false, to: (accs.find(x => x.id !== a.id) || a).id, toAmt: '', manualTo: false, cat: '', d: today(), note: '', rep: '', all: false }; }
   drawTx(); if (!id) setTimeout(() => $('#fAmount')?.focus(), 50);
@@ -439,3 +444,57 @@ function scheduleSync() { clearTimeout(syncT); if (gTok && Date.now() < gExp - 6
 
 // Names under which the owner appears in bank statements: transfers to/from them are not expenses.
 function editOwn() { form('Мои имена в выписках', [{ k: 'n', label: 'Через запятую, как пишет банк', value: (S.settings.own || []).join(', ') }], v => { S.settings.own = v.n.split(',').map(x => x.trim().toLowerCase()).filter(x => x.length >= 3); S.settings.u = Date.now(); save(); closeSheet(); render(); }); }
+/* ---------- debts ---------- */
+// One entry per person: net[cur] > 0 means they owe me, < 0 means I owe them.
+function debts() {
+  const m = new Map();
+  for (const t of S.tx) {
+    if (t.x || !DEBT[t.t]) continue;
+    const k = (t.who || '').trim().toLowerCase(), c = accMap.get(t.acc)?.cur || '?', p = m.get(k) || m.set(k, { k, name: (t.who || '').trim(), net: {}, first: t.d, last: t.d }).get(k);
+    p.net[c] = r2((p.net[c] || 0) + DEBT[t.t][2] * t.amt); if (t.d > p.last) p.last = t.d; if (t.d < p.first) p.first = t.d;
+  }
+  return [...m.values()];
+}
+function debtTotals() { const mine = {}, theirs = {}; for (const p of debts()) for (const [c, v] of Object.entries(p.net)) { if (v > 0.004) mine[c] = (mine[c] || 0) + v; if (v < -0.004) theirs[c] = (theirs[c] || 0) - v; } return { mine, theirs }; }
+const sums = o => Object.entries(o).map(([c, v]) => money(v, c)).join(' · ');
+function debtSummary() { const { mine, theirs } = debtTotals(); return [sums(mine) && 'мне должны ' + sums(mine), sums(theirs) && 'я должен ' + sums(theirs)].filter(Boolean).join(', '); }
+const netHtml = p => { const e = Object.entries(p.net).filter(([, v]) => Math.abs(v) > 0.004); return e.length ? e.map(([c, v]) => `<div class="${v > 0 ? 'pos' : 'neg'}">${v > 0 ? '' : '−'}${money(Math.abs(v), c)}</div>`).join('') : '<span class="mut">закрыт</span>'; };
+const dm = d => { const [, m, dd] = d.split('-'); return +dd + ' ' + MONTHS[+m - 1].toLowerCase().slice(0, 3); };
+function vDebts() {
+  const all = debts();
+  if (sub) {
+    const p = all.find(x => x.k === sub); if (!p) { sub = ''; return vDebts(); }
+    const owes = Object.values(p.net).some(v => v > 0.004), iowe = Object.values(p.net).some(v => v < -0.004), k = esc(p.k);
+    const btn = (t, n, cls) => `<button class="btn ${cls}" style="flex:1;margin-top:0" data-k="${k}" onclick="editDebt(null,'${t}',this.dataset.k)">${n}</button>`;
+    const list = sortedTx().filter(t => DEBT[t.t] && (t.who || '').trim().toLowerCase() === p.k);
+    return `<div class="r"><button class="pill" onclick="go('debts')">‹ Долги</button><b>${esc(p.name)}</b><span style="width:60px"></span></div>
+    <div style="text-align:center;margin:22px 0 16px"><div class="mut">${owes ? 'Должен мне' : iowe ? 'Я должен' : 'Долгов нет'}</div><div class="big" style="font-size:30px">${netHtml(p)}</div></div>
+    <div style="display:flex;gap:10px;margin-bottom:14px">${iowe && !owes ? btn('p', 'Вернул', '') + btn('b', 'Взял ещё', 'sec') : btn('r', 'Вернули', '') + btn('l', 'Дал ещё', 'sec')}</div>
+    <div class="card" style="padding:4px 14px">${list.map(txRow).join('')}</div>`;
+  }
+  const { mine, theirs } = debtTotals(), open = all.filter(p => Object.values(p.net).some(v => Math.abs(v) > 0.004)).sort((a, b) => a.first < b.first ? -1 : 1), closed = all.filter(p => !open.includes(p)).sort((a, b) => a.last < b.last ? 1 : -1);
+  const row = p => `<button class="tx" data-k="${esc(p.k)}" onclick="go('debts',this.dataset.k)"><div class="i">🤝</div><div class="n">${esc(p.name)}<small>с ${dm(p.first)} ${p.first.slice(0, 4)}${p.last !== p.first ? ' · последняя операция ' + dm(p.last) : ''}</small></div><div class="a">${netHtml(p)}</div></button>`;
+  return `<div class="r"><span class="h">Долги</span><span></span></div>
+  <div class="cols" style="margin:12px 0"><div class="card" style="margin-bottom:10px"><small class="mut">Мне должны</small><div style="font-size:22px;font-weight:700" class="pos">${sums(mine) || '—'}</div></div>
+  <div class="card" style="margin-bottom:10px"><small class="mut">Я должен</small><div style="font-size:22px;font-weight:700" class="${sums(theirs) ? 'neg' : ''}">${sums(theirs) || '—'}</div></div></div>
+  <div style="display:flex;gap:10px;margin-bottom:14px"><button class="btn" style="flex:1;margin-top:0" onclick="editDebt(null,'l')">+ Дал в долг</button><button class="btn sec" style="flex:1;margin-top:0" onclick="editDebt(null,'b')">+ Взял в долг</button></div>
+  <div class="card" style="padding:4px 14px">${open.map(row).join('') || '<p class="mut">Открытых долгов нет.</p>'}</div>
+  ${closed.length ? `<div class="day">Закрытые</div><div class="card" style="padding:4px 14px">${closed.map(row).join('')}</div>` : ''}
+  <small class="mut" style="display:block;margin-top:10px">Долги меняют остаток на счёте, но не попадают ни в расходы, ни в доходы.</small>`;
+}
+function editDebt(id, type, who) {
+  reindex(); const t = id && S.tx.find(x => x.id === id), accs = live(S.accounts).sort(byOrder); if (!accs.length) return toast('Сначала добавьте счёт');
+  let acc = t?.acc || (accs.find(a => a.id === L.lastAcc) || accs[0]).id, amt = t?.amt ?? '';
+  if (!t && who && (type === 'r' || type === 'p')) { // settling: offer the whole remaining amount
+    const p = debts().find(x => x.k === who), e = p && Object.entries(p.net).find(([, v]) => type === 'r' ? v > 0.004 : v < -0.004);
+    if (e) { amt = Math.abs(e[1]); acc = (accs.find(a => a.cur === e[0]) || accs[0]).id; }
+  }
+  const name = t?.who || (who && debts().find(x => x.k === who)?.name) || '';
+  form(t ? 'Долг' : DEBT[type || 'l'][0], [{ k: 't', label: 'Что произошло', value: t?.t || type || 'l', options: Object.entries(DEBT).map(([k, v]) => [k, v[0]]) }, { k: 'who', label: 'Кто', value: name, ph: 'имя человека' }, { k: 'amt', label: 'Сумма', value: amt, mode: 'decimal' },
+  { k: 'acc', label: 'Счёт', value: acc, options: accOpts() }, { k: 'd', label: 'Дата', type: 'date', value: t?.d || today() }, { k: 'note', label: 'Заметка', value: t?.note || '', ph: 'на что, до какого числа' }], v => {
+    const a = accMap.get(v.acc), n = pn(v.amt); if (!v.who.trim()) return toast('Укажите, кто'); if (!(n > 0)) return toast('Введите сумму'); if (!v.d) return toast('Укажите дату');
+    const o = { t: v.t, who: v.who.trim(), acc: v.acc, amt: n, k: r2(conv(n, a.cur, BASE)), d: v.d, note: v.note.trim(), u: Date.now() };
+    if (t) { Object.assign(t, o); delete t.cat; } else S.tx.push({ id: uid(), ts: Date.now(), ...o });
+    L.lastAcc = v.acc; saveL(); save(); closeSheet(); if (view !== 'debts') view = 'debts'; sub = o.who.toLowerCase(); render(); toast('Сохранено');
+  }, t && (() => { if (!confirm('Удалить эту запись о долге?')) return; t.x = 1; t.u = Date.now(); save(); closeSheet(); render(); }));
+}
