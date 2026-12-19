@@ -209,8 +209,8 @@ function prepImport(st) {
     return '';
   };
   for (const it of st.items) {
-    it.have = have.has(it.key); const n = dayN(it.d), tt = it.dir === 'out' ? 'e' : 'i';
-    const hit = pool.find(p => !p.used && p.t.t === tt && Math.abs(p.n - n) <= 2 && ((p.c === st.cur && Math.abs(p.t.amt - it.amt) < 0.011) || (it.orig && p.c === it.orig.c && Math.abs(p.t.amt - it.orig.a) < 0.011)));
+    it.have = have.has(it.key); const n = dayN(it.d), tt = it.dir === 'out' ? 'elp' : 'irb';
+    const hit = pool.find(p => !p.used && tt.includes(p.t.t) && Math.abs(p.n - n) <= 2 && ((p.c === st.cur && Math.abs(p.t.amt - it.amt) < 0.011) || (it.orig && p.c === it.orig.c && Math.abs(p.t.amt - it.orig.a) < 0.011)));
     if (hit) { hit.used = true; it.dup = true; }
     const g = guess(it); if (g === 'own') it.own = true;
     it.cat = g && g !== 'own' ? g : ''; it.guess = it.cat;
@@ -228,7 +228,7 @@ function vImp() {
   const qText = i => i.dup ? 'Похоже, это уже записано вручную. Добавить ещё раз?' : i.dir === 'in' ? 'Это доход или вы сами себе закинули?' : /^Перевод/.test(i.merchant) ? 'Перевод человеку — это расход? В какую категорию?' : 'Куда отнести этот расход?';
   const qBtn = 'background:#2a2a2f;border-radius:10px;padding:8px 12px;font-size:12.5px';
   const cnt = f => list.filter(f).length, opts = t => catOpts(t).map(([v, nm]) => `<option value="${v}">${esc(nm.trim())}</option>`).join(''), oe = opts('exp'), oi = opts('inc');
-  const badge = i => i.have ? '<span class="mut">уже загружено</span>' : i.dup ? '<span class="mut">похоже, уже записано</span>' : i.own ? '<span class="mut">перевод себе</span>' : i.dir === 'in' ? '<span class="pos">поступление</span>' : '';
+  const badge = i => i.debt ? '<span class="pos">' + (i.dir === 'in' ? 'вернули долг: ' : 'в долг: ') + esc(i.debt) + '</span>' : i.have ? '<span class="mut">уже загружено</span>' : i.dup ? '<span class="mut">похоже, уже записано</span>' : i.own ? '<span class="mut">перевод себе</span>' : i.dir === 'in' ? '<span class="pos">поступление</span>' : '';
   setTimeout(() => document.querySelectorAll('#main select[data-k]').forEach(s => { const it = IMP.items.find(i => i.key === s.dataset.k); if (it) s.value = it.cat; }), 0);
   return `<div class="r"><button class="pill" onclick="IMP=null;go('more')">‹ Отмена</button><b>${esc(IMP.bank)} · ${IMP.cur}</b><span style="width:70px"></span></div>
   <div class="card" style="margin:12px 0;padding:2px 14px">
@@ -240,7 +240,7 @@ function vImp() {
     <small class="mut" style="display:block;margin:2px 0 8px">${i.d.slice(8)}.${i.d.slice(5, 7)} · ${esc(i.desc.slice(0, 70))}</small>
     <div style="margin-bottom:8px">${qText(i)}</div>
     <div class="chips"><select style="${qBtn};border:0;max-width:100%;background:#fff;color:#000;font-weight:600" onchange="impAns('${i.key}','cat',this.value)"><option value="">${i.dir === 'in' ? 'Доход → категория' : 'Расход → категория'}</option>${i.dir === 'out' ? oe : oi}</select>
-    <button style="${qBtn}" onclick="impAns('${i.key}','own')">Это я себе</button><button style="${qBtn}" onclick="impAns('${i.key}','skip')">Не учитывать</button></div></div>`).join('')}
+    <button style="${qBtn}" onclick="impAns('${i.key}','debt')">${i.dir === 'in' ? 'Вернули долг' : 'Дал в долг'}</button><button style="${qBtn}" onclick="impAns('${i.key}','own')">Это я себе</button><button style="${qBtn}" onclick="impAns('${i.key}','skip')">Не учитывать</button></div></div>`).join('')}
   <small class="mut" style="display:block;margin:4px 0 14px">Ответ запомню: в следующих выписках такие же операции разнесу сам.</small>` : ''}
   <div class="chips" style="margin-bottom:10px"><span class="pill on">К добавлению: ${n}</span><span class="pill">переводы себе: ${cnt(i => i.own)}</span><span class="pill">уже есть: ${cnt(i => i.have || i.dup)}</span><span class="pill">поступления: ${cnt(i => i.dir === 'in' && !i.own)}</span></div>
   ${a.cur !== IMP.cur ? `<p class="neg">Валюта выписки (${IMP.cur}) не совпадает с валютой счёта (${a.cur}).</p>` : ''}
@@ -252,12 +252,16 @@ function vImp() {
   <small class="mut" style="display:block;margin-top:8px">Переводы самому себе не учитываются. Всё, в чём я не уверен, вынесено в вопросы выше.</small>`;
 }
 function impToggle(k, v) { const it = IMP.items.find(i => i.key === k); if (it) it.on = v; const y = $('#main').scrollTop; render(); $('#main').scrollTop = y; }
-function impCat(k, v) { const it = IMP.items.find(i => i.key === k); if (it) it.cat = v; }
+function impCat(k, v) { const it = IMP.items.find(i => i.key === k); if (it) { it.cat = v; if (v) delete it.debt; } }
 const impKw = it => it.merchant.toLowerCase().replace(/^перевод:\s*/, '').trim();
 function impRule(kw, cat) { if (kw.length < 3) return; S.rules = S.rules || []; const r = S.rules.find(r => r.kw === kw); if (r) { Object.assign(r, { cat, u: Date.now() }); delete r.x; } else S.rules.push({ id: uid(), kw, cat, u: Date.now() }); }
 // The user's answer to one unclear operation; the same answer goes to the other open questions about the same payee.
 function impAns(k, how, v) {
   const it = IMP.items.find(i => i.key === k); if (!it || (how === 'cat' && !v)) return;
+  if (how === 'debt') { // a loan given or returned: not an expense, not income
+    const who = (prompt(it.dir === 'in' ? 'Кто вернул долг?' : 'Кому дали в долг?', it.merchant.replace(/^(Перевод|От):\s*/, '')) || '').trim(); if (!who) return;
+    it.debt = who; it.q = false; it.on = true; it.cat = ''; const y = $('#main').scrollTop; render(); $('#main').scrollTop = y; return;
+  }
   const kw = impKw(it), same = how === 'skip' || it.dup ? [it] : IMP.items.filter(i => i.q && !i.dup && i.dir === it.dir && impKw(i) === kw);
   for (const i of same) { i.q = false; if (how === 'cat') { i.cat = v; i.guess = v; i.on = true; } else { i.on = false; if (how === 'own') i.own = true; } }
   if (how !== 'skip' && !it.dup) { impRule(kw, how === 'own' ? 'own' : v); save(); }
@@ -266,9 +270,10 @@ function impAns(k, how, v) {
 }
 function impSave() {
   const list = impList().filter(i => i.on && !i.have), a = accMap.get(IMP.acc); if (!list.length) return toast('Ничего не выбрано');
-  if (list.some(i => !i.cat)) return toast('У каждой отмеченной операции должна быть категория');
+  if (list.some(i => !i.cat && !i.debt)) return toast('У каждой отмеченной операции должна быть категория');
   S.rules = S.rules || [];
   for (const i of list) {
+    if (i.debt) { S.tx.push({ id: i.key, t: i.dir === 'out' ? 'l' : 'r', who: i.debt, d: i.d, ts: Date.parse(i.d + 'T12:00'), acc: IMP.acc, amt: r2(i.amt), k: r2(conv(i.amt, a.cur, BASE)), note: i.merchant, src: IMP.bank, u: Date.now() }); continue; }
     S.tx.push({ id: i.key, t: i.dir === 'out' ? 'e' : 'i', d: i.d, ts: Date.parse(i.d + 'T' + (/^\d\d:\d\d$/.test(i.time) ? i.time : '12:00')), acc: IMP.acc, amt: r2(i.amt), cat: i.cat, k: r2(conv(i.amt, a.cur, BASE)), note: i.merchant, ...(i.orig ? { orig: i.orig } : {}), src: IMP.bank, u: Date.now() });
     if (i.cat !== i.guess) impRule(impKw(i), i.cat);
   }
