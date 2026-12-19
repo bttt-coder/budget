@@ -219,7 +219,7 @@ function prepImport(st) {
   }
   const first = last ? iso(new Date(Date.parse(last) + 864e5)) : '';
   IMP = { ...st, acc: acc.id, from: first };
-  view = 'imp'; render();
+  go('imp');
 }
 function impList() { return IMP.items.filter(i => !IMP.from || i.d >= IMP.from).sort((a, b) => a.d < b.d ? 1 : a.d > b.d ? -1 : (b.time || '').localeCompare(a.time || '')); }
 function vImp() {
