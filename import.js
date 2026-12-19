@@ -193,7 +193,7 @@ function prepImport(st) {
   reindex();
   const accs = live(S.accounts).sort(byOrder), acc = accs.find(a => a.cur === st.cur) || accs[0];
   const have = new Set(S.tx.map(t => t.id)), last = S.tx.reduce((m, t) => !t.x && (!t.src || t.src === st.bank) && t.d > m && t.d <= today() ? t.d : m, '');
-  const dayN = d => Date.parse(d) / 864e5, pool = S.tx.filter(t => !t.x && t.t !== 'x' && accMap.get(t.acc)?.cur === st.cur && !t.id.startsWith('imp:')).map(t => ({ t, n: dayN(t.d), used: false }));
+  const dayN = d => Date.parse(d) / 864e5, pool = S.tx.filter(t => !t.x && t.t !== 'x' && accMap.has(t.acc) && !t.id.startsWith('imp:')).map(t => ({ t, c: accMap.get(t.acc).cur, n: dayN(t.d), used: false }));
   const expCats = live(S.cats).filter(c => c.type === 'exp'), incCats = live(S.cats).filter(c => c.type === 'inc');
   const byName = (list, names) => { for (const n of names) { const c = list.find(c => c.name.trim().toLowerCase() === n.toLowerCase()); if (c) return c.id; } return ''; };
   const defExp = byName(expCats, ['Other', 'Miscellaneous', 'Другое']) || expCats[0]?.id || '', defInc = byName(incCats, ['Other', 'Другое', 'Доход']) || incCats[0]?.id || '';
@@ -210,7 +210,7 @@ function prepImport(st) {
   };
   for (const it of st.items) {
     it.have = have.has(it.key); const n = dayN(it.d), tt = it.dir === 'out' ? 'e' : 'i';
-    const hit = pool.find(p => !p.used && p.t.t === tt && Math.abs(p.t.amt - it.amt) < 0.011 && Math.abs(p.n - n) <= 2);
+    const hit = pool.find(p => !p.used && p.t.t === tt && Math.abs(p.n - n) <= 2 && ((p.c === st.cur && Math.abs(p.t.amt - it.amt) < 0.011) || (it.orig && p.c === it.orig.c && Math.abs(p.t.amt - it.orig.a) < 0.011)));
     if (hit) { hit.used = true; it.dup = true; }
     const g = guess(it); if (g === 'own') it.own = true;
     it.cat = g && g !== 'own' ? g : ''; it.guess = it.cat;
