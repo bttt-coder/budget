@@ -100,7 +100,7 @@ function toast(m) { const t = $('#toast'); t.textContent = m; t.style.display = 
 function go(v, s) { view = v; sub = s || ''; render(); $('#main').scrollTop = 0; }
 function drawNav() {
   const items = [['home', '⌂', 'Главная'], ['ops', '☰', 'Операции'], ['+', '+', 'Добавить'], ['rep', '◔', 'Отчёты'], ['subs', '🔁', 'Подписки', 1], ['accs', '💳', 'Счета', 1], ['more', '⋯', 'Ещё']];
-  $('#nav').innerHTML = '<div class="brand">Мой бюджет</div>' + items.map(([v, ic, n, desk]) => v === '+'
+  $('#nav').innerHTML = '<div class="brand">T-Money</div>' + items.map(([v, ic, n, desk]) => v === '+'
     ? `<button class="fabb" onclick="openTx()"><b class="fab">+</b><span>${n}</span></button>`
     : `<button class="${desk ? 'desk ' : ''}${view === v ? 'on' : ''}" onclick="go('${v}')"><b>${ic}</b>${n}</button>`).join('');
   const f = $('#nav .fabb span'); if (f && innerWidth < 900) f.remove();
@@ -121,7 +121,7 @@ function shiftMonth(n) { const [y, m] = month.split('-').map(Number); const d = 
 
 /* ---------- views ---------- */
 function vWelcome() {
-  return `<div style="text-align:center;margin-top:60px"><div style="font-size:44px">💼</div><div class="h" style="margin:10px 0">Мой бюджет</div><p class="mut">Загрузите файл с данными из 1Money или начните с нуля.</p>
+  return `<div style="text-align:center;margin-top:60px"><div style="margin-bottom:4px"><img src="icon.svg" width="84" height="84" style="border-radius:22px"></div><div class="h" style="margin:10px 0">T-Money</div><p class="mut">Загрузите файл с данными из 1Money или начните с нуля.</p>
   <button class="btn" onclick="pickFile()">Загрузить файл с данными</button><button class="btn sec" onclick="seed()">Начать с нуля</button>
   <button class="btn sec" onclick="go('sync')">Уже есть данные в Google Drive</button></div>`;
 }
@@ -191,7 +191,8 @@ function setRow(ic, n, s, fn, right) { return `<button class="set" onclick="${fn
 function vMore() {
   return `<div class="h">Ещё</div><div class="card" style="margin:12px 0;padding:4px 14px">
   ${setRow('☁', 'Google Drive', L.lastSync ? 'синхронизировано ' + new Date(L.lastSync).toLocaleString('ru-RU') : 'не настроено', "go('sync')")}
-  ${setRow('🏦', 'Импорт выписки банка', 'MBank (.xls), долларовая карта (.xml)', 'pickStmt()')}
+  ${setRow('🏦', 'Импорт выписки банка', 'MBank (.xls), Demir (.pdf), долларовая карта (.xml)', 'pickStmt()')}
+  ${setRow('👤', 'Мои имена в выписках', (S.settings.own || []).length ? 'переводы от этих имён — это я себе' : 'не заданы', 'editOwn()')}
   ${setRow('📥', 'Загрузить файл с данными', '1Money или резервная копия', 'pickFile()')}
   ${setRow('💾', 'Сохранить резервную копию', 'файл со всеми данными', 'exportFile()')}</div>
   <div class="card" style="padding:4px 14px">
@@ -373,13 +374,13 @@ async function toggleBio() {
   if (L.bio) { L.bio = null; saveL(); return render(); }
   if (!L.pin) return toast('Сначала включите код');
   if (!window.PublicKeyCredential) return toast('На этом устройстве недоступно');
-  try { const c = await navigator.credentials.create({ publicKey: { challenge: rnd(32), rp: { name: 'Мой бюджет' }, user: { id: rnd(16), name: 'owner', displayName: 'Владелец' }, pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }], authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required' }, timeout: 60000 } }); L.bio = b64(new Uint8Array(c.rawId)); saveL(); render(); toast('Быстрый вход включён'); }
+  try { const c = await navigator.credentials.create({ publicKey: { challenge: rnd(32), rp: { name: 'T-Money' }, user: { id: rnd(16), name: 'owner', displayName: 'Владелец' }, pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }], authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required' }, timeout: 60000 } }); L.bio = b64(new Uint8Array(c.rawId)); saveL(); render(); toast('Быстрый вход включён'); }
   catch (e) { toast('Не получилось: ' + (e.message || e.name)); }
 }
 function cycleLock() { const o = [0, 1, 5, 15]; L.lockMin = o[(o.indexOf(L.lockMin) + 1) % o.length]; saveL(); render(); }
 function lock() {
   if (!L.pin) return;
-  $('#lock').innerHTML = `<div style="max-width:320px;margin:90px auto 0;text-align:center"><div style="font-size:40px">🔒</div><div class="h" style="margin:10px 0 4px">Мой бюджет</div><div class="mut">Введите код</div>
+  $('#lock').innerHTML = `<div style="max-width:320px;margin:90px auto 0;text-align:center"><div style="font-size:40px">🔒</div><div class="h" style="margin:10px 0 4px">T-Money</div><div class="mut">Введите код</div>
   <input id="pinIn" type="password" class="amt" style="font-size:30px;letter-spacing:.3em" autocomplete="off" onkeydown="if(event.key==='Enter')tryPin()"><button class="btn" onclick="tryPin()">Войти</button>${L.bio ? '<button class="btn sec" onclick="bioUnlock()">☝ Войти по отпечатку</button>' : ''}</div>`;
   $('#lock').classList.add('on'); setTimeout(() => $('#pinIn')?.focus(), 50);
 }
@@ -437,3 +438,6 @@ function scheduleSync() { clearTimeout(syncT); if (gTok && Date.now() < gExp - 6
   addEventListener('resize', () => { clearTimeout(window._r); window._r = setTimeout(drawNav, 200); });
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => { });
 })();
+
+// Names under which the owner appears in bank statements: transfers to/from them are not expenses.
+function editOwn() { form('Мои имена в выписках', [{ k: 'n', label: 'Через запятую, как пишет банк', value: (S.settings.own || []).join(', ') }], v => { S.settings.own = v.n.split(',').map(x => x.trim().toLowerCase()).filter(x => x.length >= 3); S.settings.u = Date.now(); save(); closeSheet(); render(); }); }
