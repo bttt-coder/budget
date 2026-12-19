@@ -112,14 +112,14 @@ addEventListener('popstate', e => {
   const st = e.state || {}; view = st.v || 'home'; sub = st.s || ''; if (view === 'imp' && !IMP) view = 'more'; render();
 });
 function drawNav() {
-  const items = [['accs', '💳', 'Счета'], ['home', '◔', 'Категории'], ['ops', '☰', 'Операции'], ['debts', '🤝', 'Долги'], ['rep', '📊', 'Обзор'], ['subs', '🔁', 'Подписки', 1], ['more', '⋯', 'Ещё', 1]];
+  const items = [['accs', '💳', 'Счета'], ['home', '◔', 'Категории'], ['ops', '☰', 'Операции'], ['debts', '🤝', 'Долги'], ['rep', '📊', 'Обзор'], ['team', '👥', 'Команда', 1], ['subs', '🔁', 'Подписки', 1], ['more', '⋯', 'Ещё', 1]];
   $('#nav').innerHTML = '<div class="brand">T-Money</div><button class="fabb desk" onclick="openTx()">+ Добавить</button>' + items.map(([v, ic, n, desk]) =>
     `<button class="${desk ? 'desk ' : ''}${view === v ? 'on' : ''}" onclick="go('${v}')"><b>${ic}</b>${n}</button>`).join('');
 }
 function render() {
   reindex(); drawNav();
   const empty = !live(S.accounts).length;
-  $('#main').innerHTML = empty && view !== 'sync' ? vWelcome() : ({ home: vHome, ops: vOps, rep: vRep, subs: vSubs, accs: vAccs, more: vMore, cats: vCats, curs: vCurs, sec: vSec, sync: vSync, imp: vImp, debts: vDebts })[view]();
+  $('#main').innerHTML = empty && view !== 'sync' ? vWelcome() : ({ home: vHome, ops: vOps, rep: vRep, subs: vSubs, accs: vAccs, more: vMore, cats: vCats, curs: vCurs, sec: vSec, sync: vSync, imp: vImp, debts: vDebts, team: vTeam })[view]();
 }
 function txRow(t) {
   const a = accMap.get(t.acc), c = catMap.get(t.cat);
@@ -128,8 +128,10 @@ function txRow(t) {
   const subl = [t.orig ? num(t.orig.a, t.orig.c) + ' ' + sym(t.orig.c) : '', t.note, a?.name, t.rid ? '🔁' : ''].filter(Boolean).join(' · ');
   return `<button class="tx" onclick="openTx('${t.id}')"><div class="i">${c?.icon || '•'}</div><div class="n">${esc(catName(t.cat))}<small>${esc(subl)}</small></div><div class="a ${t.t === 'i' ? 'pos' : ''}">${t.t === 'i' ? '+' : '−'}${money(t.amt, a?.cur)}</div></button>`;
 }
-function monthNav() { const [y, m] = month.split('-').map(Number); return `<div class="r"><button class="pill" onclick="shiftMonth(-1)">‹</button><b>${repYear && view === 'rep' ? y : MONTHS[m - 1] + ' ' + y}</b><button class="pill" onclick="shiftMonth(1)">›</button></div>`; }
-function shiftMonth(n) { const [y, m] = month.split('-').map(Number); const d = repYear && view === 'rep' ? new Date(y + n, m - 1, 1) : new Date(y, m - 1 + n, 1); month = iso(d).slice(0, 7); render(); }
+let teamYear = true;
+const yearMode = () => (repYear && view === 'rep') || (teamYear && view === 'team');
+function monthNav() { const [y, m] = month.split('-').map(Number); return `<div class="r"><button class="pill" onclick="shiftMonth(-1)">‹</button><b>${yearMode() ? y : MONTHS[m - 1] + ' ' + y}</b><button class="pill" onclick="shiftMonth(1)">›</button></div>`; }
+function shiftMonth(n) { const [y, m] = month.split('-').map(Number); const d = yearMode() ? new Date(y + n, m - 1, 1) : new Date(y, m - 1 + n, 1); month = iso(d).slice(0, 7); render(); }
 
 /* ---------- views ---------- */
 function vWelcome() {
@@ -163,7 +165,7 @@ function vHome() {
   let off = 0; const segs = [...tot].sort((a, b) => b[1] - a[1]).map(([id, v]) => { const p = sum ? v / sum * 100 : 0, s = `<circle cx="21" cy="21" r="15.9" fill="none" stroke="${catColor(catMap.get(id))}" stroke-width="3.4" stroke-dasharray="${p} ${100 - p}" stroke-dashoffset="${-off}"/>`; off += p; return s; }).join('');
   const donut = `<button class="dn" onclick="repType=repType==='i'?'e':'i';render()"><svg viewBox="0 0 42 42"><circle cx="21" cy="21" r="15.9" fill="none" stroke="#26262b" stroke-width="3.4"/>${segs}</svg><div><div><small class="mut">${type === 'e' ? 'Расходы' : 'Доходы'}</small><div class="${type === 'e' ? 'neg' : 'pos'}" style="font-size:17px;font-weight:700">${money(Math.round(sum), M)}</div><small class="${type === 'e' ? 'pos' : 'neg'}">${money(Math.round(other), M)}</small></div></div></button>`;
   const soon = iso(new Date(Date.now() + 3 * 864e5)), due = live(S.rec).filter(r => r.active && r.next <= soon).sort((a, b) => a.next < b.next ? -1 : 1);
-  const qn = IMP ? impList().filter(i => i.q).length : 0, ds = debtSummary();
+  const qn = IMP ? impList().filter(i => i.q || (i.sub && !i.sub.ans)).length : 0, ds = debtSummary();
   return `<div class="r"><button class="i" onclick="go('more')" aria-label="Настройки">👤</button><div style="text-align:center"><small class="mut">Все счета</small><div style="font-size:19px;font-weight:700">${money(total, M)}</div></div><button class="i" onclick="go('sync')" aria-label="Синхронизация">${L.lastSync ? '☁' : '⚠'}</button></div>
   <div style="margin:12px 0 16px">${monthNav()}</div>
   <div class="cg">${donut}${shown.map(cell).join('')}${more > 0 || showAll ? `<button onclick="showAll=!showAll;render()"><div class="nm">${showAll ? 'Свернуть' : 'Ещё ' + more}</div><div class="ci">${showAll ? '⌃' : '⌄'}</div><small class="mut">&nbsp;</small></button>` : ''}</div>
@@ -195,7 +197,7 @@ function vRep() {
   }
   const rows = [...tot].sort((a, b) => b[1].v - a[1].v); let off = 0;
   const segs = rows.slice(0, 7).map(([, o], i) => { const p = sum ? o.v / sum * 100 : 0, s = `<circle cx="21" cy="21" r="15.9" fill="none" stroke="${PALETTE[i]}" stroke-width="5" stroke-dasharray="${p} ${100 - p}" stroke-dashoffset="${-off}"/>`; off += p; return s; }).join('');
-  return `<div class="h" style="margin-bottom:10px">Обзор</div>${monthNav()}
+  return `<div class="r" style="margin-bottom:10px"><span class="h">Обзор</span><button class="pill" onclick="go('team')">👥 Команда ›</button></div>${monthNav()}
   <div class="chips" style="justify-content:center;margin:12px 0"><button class="pill ${type === 'e' ? 'on' : ''}" onclick="repType='e';render()">Расходы</button><button class="pill ${type === 'i' ? 'on' : ''}" onclick="repType='i';render()">Доходы</button><button class="pill ${repYear ? 'on' : ''}" onclick="repYear=!repYear;render()">За год</button></div>
   <div class="cols"><div class="donut"><svg viewBox="0 0 42 42"><circle cx="21" cy="21" r="15.9" fill="none" stroke="#26262b" stroke-width="5"/>${segs}</svg><div><div><div style="font-size:16px;font-weight:700">${mm(sum)}</div></div></div></div>
   <div class="card">${rows.map(([id, o], i) => { const c = catMap.get(id), pc = sum ? Math.round(o.v / sum * 100) : 0, op = open.has(id);
@@ -231,6 +233,38 @@ async function toggleRemind() {
   else { if (!('Notification' in window)) return toast('Здесь уведомления не поддерживаются'); if (await Notification.requestPermission() !== 'granted') return toast('Уведомления запрещены в настройках'); L.remind = true; L.reminded = ''; }
   saveL(); render(); remind();
 }
+/* ---------- team: who was paid how much ---------- */
+const NOISE = new Set(['video', 'videos', 'видео', 'оплата', 'payment', 'за', 'for', 'и', 'editing', 'dubbing', 'shorts', 'short', 'with', 'english', 'монтаж', 'the', 'and', 'january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december', ...MONTHS.map(m => m.toLowerCase())]);
+// "3 videos Noman" -> "Noman": the person is what is left of the note without numbers and filler words.
+const noteWords = note => (note || '').split(/[\s,.;:+/()\-]+/).filter(w => w.length >= 3 && !/\d/.test(w) && !NOISE.has(w.toLowerCase()));
+const plural = (n, a, b, c) => n % 10 === 1 && n % 100 !== 11 ? a : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? b : c;
+function addPerson() { const v = (prompt('Имя человека, как вы пишете его в заметках') || '').trim(); if (!v) return; S.settings.people = [...new Set([...(S.settings.people || []), v])]; S.settings.u = Date.now(); save(); render(); }
+function teamCats() { const tops = live(S.cats).filter(c => c.type === 'exp' && (!c.parent || !catMap.has(c.parent))).sort(byOrder); return { tops, ids: S.settings.team || tops.filter(c => /stock photo|video editing/i.test(c.name)).map(c => c.id) }; }
+function teamToggle(id) { const { ids } = teamCats(); S.settings.team = ids.includes(id) ? ids.filter(x => x !== id) : [...ids, id]; S.settings.u = Date.now(); save(); render(); }
+function vTeam() {
+  const pre = teamYear ? month.slice(0, 4) : month, { tops, ids } = teamCats(), G = new Map(); let sum = 0;
+  const names = new Map((S.settings.people || []).map(p => [p.toLowerCase(), p])), freq = new Map();
+  for (const c of live(S.cats)) if (c.parent && ids.includes(c.parent)) { const w = noteWords(c.name)[0]; if (w) names.set(w.toLowerCase(), w); }
+  for (const t of S.tx) { if (t.x || t.t !== 'e' || !ids.includes(t.cat)) continue; for (const w of new Set(noteWords(t.note))) if (/^[A-ZА-ЯЁ]/.test(w)) freq.set(w, (freq.get(w) || 0) + 1); }
+  for (const [w, n] of freq) if (n >= 3 && !names.has(w.toLowerCase())) names.set(w.toLowerCase(), w);
+  const personOf = note => { for (const w of noteWords(note)) if (names.has(w.toLowerCase())) return names.get(w.toLowerCase()); return 'Без имени'; };
+  for (const t of S.tx) {
+    if (t.x || t.t !== 'e' || !t.d.startsWith(pre)) continue; const c = catMap.get(t.cat); if (!c) continue;
+    const top = c.parent && catMap.has(c.parent) ? c.parent : c.id; if (!ids.includes(top)) continue;
+    const name = top !== c.id ? c.name : personOf(t.note), g = G.get(top) || G.set(top, { v: 0, p: new Map() }).get(top), p = g.p.get(name) || g.p.set(name, { v: 0, n: 0, vid: 0, vv: 0, last: '' }).get(name), v = t.k || 0;
+    g.v += v; p.v += v; p.n++; sum += v; if (t.d > p.last) p.last = t.d; const m = /(\d+)\s*(videos?|видео)/i.exec(t.note || ''); if (m) { p.vid += +m[1]; p.vv += v; }
+  }
+  const blocks = [...G].sort((a, b) => b[1].v - a[1].v).map(([id, g]) => { const c = catMap.get(id);
+    return `<div class="card" style="padding:10px 14px;margin-bottom:10px"><div class="r" style="margin-bottom:4px"><b>${c.icon || ''} ${esc(c.name)}</b><b>${mm(g.v)}</b></div>${[...g.p].sort((a, b) => b[1].v - a[1].v).map(([name, p]) => { const pc = g.v ? Math.round(p.v / g.v * 100) : 0;
+      return `<button class="tx" data-q="${esc(name === 'Без имени' ? c.name : name)}" onclick="search=this.dataset.q;go('ops')"><div class="n">${esc(name)}<small>${p.n} ${plural(p.n, 'выплата', 'выплаты', 'выплат')} · последняя ${p.last.slice(8)}.${p.last.slice(5, 7)}${p.vid ? ' · ' + p.vid + ' видео, ' + mm(p.vv / p.vid) + ' за видео' : ''}</small><div class="bar" style="margin-top:5px"><i style="width:${pc}%;background:${catColor(c)}"></i></div></div><div class="a">${mm(p.v)}<small>${pc}%</small></div></button>`; }).join('')}</div>`; }).join('');
+  return `<div class="r" style="margin-bottom:10px"><button class="pill" onclick="history.back()">‹ Назад</button><b>Команда и выплаты</b><span style="width:60px"></span></div>${monthNav()}
+  <div class="chips" style="justify-content:center;margin:12px 0"><button class="pill ${teamYear ? '' : 'on'}" onclick="teamYear=false;render()">За месяц</button><button class="pill ${teamYear ? 'on' : ''}" onclick="teamYear=true;render()">За год</button></div>
+  <div style="text-align:center;margin-bottom:14px"><small class="mut">Всего выплачено</small><div class="big" style="font-size:30px">${mm(sum)}</div></div>
+  ${blocks || '<p class="mut" style="text-align:center">За этот период выплат нет.</p>'}
+  <small class="mut" style="display:block;margin:14px 0 8px">Какие категории считать командой:</small>
+  <div class="chips">${tops.map(c => `<button class="pill ${ids.includes(c.id) ? 'on' : ''}" onclick="teamToggle('${c.id}')">${c.icon || ''} ${esc(c.name)}</button>`).join('')}</div>
+  <small class="mut" style="display:block;margin-top:10px"><button class="pill" onclick="addPerson()">+ Имя</button> Человек берётся из подкатегории, а если её нет — из имени в заметке. Имена, которые повторяются, я нахожу сам; остальные добавьте кнопкой. Напишите в заметке «3 videos Noman», и я посчитаю цену одного видео. Нажмите на строку, чтобы увидеть все выплаты.</small>`;
+}
 function setRow(ic, n, s, fn, right) { return `<button class="set" onclick="${fn}"><div class="i">${ic}</div><div class="n">${n}<small>${s}</small></div><span class="mut">${right || '›'}</span></button>`; }
 function vMore() {
   return `<div class="h">Ещё</div><div class="card" style="margin:12px 0;padding:4px 14px">
@@ -242,6 +276,7 @@ function vMore() {
   <div class="card" style="padding:4px 14px">
   ${setRow('💳', 'Счета', live(S.accounts).length + ' шт.', "go('accs')")}
   ${setRow('🤝', 'Долги', debtSummary() || 'никто не должен', "go('debts')")}
+  ${setRow('👥', 'Команда и выплаты', 'кому и сколько заплачено', "go('team')")}
   ${setRow('🔁', 'Подписки', live(S.rec).filter(r => r.active).length + ' активных', "go('subs')")}
   ${setRow('🗂', 'Категории', live(S.cats).length + ' шт.', "go('cats')")}
   ${setRow('💱', 'Валюты и курсы', S.ratesAt ? 'обновлены ' + new Date(S.ratesAt).toLocaleDateString('ru-RU') : 'курсы примерные — нет связи', "go('curs')")}
