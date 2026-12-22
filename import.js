@@ -402,7 +402,7 @@ function vImp() {
   const amt = i => `<b class="${i.dir === 'in' ? 'pos' : ''}" style="white-space:nowrap">${i.dir === 'in' ? '+' : '−'}${money(i.amt, IMP.cur)}</b>`;
   return `<div class="r">${bk('home')}<b>Выписка</b><button class="pill" onclick="impDrop()">${ic('trash')} Убрать</button></div>
   ${IMPS.length > 1 ? `<div class="chips" style="margin-top:12px">${IMPS.map((p, k) => `<button class="pill ${p === IMP ? 'on' : ''}" onclick="IMP=IMPS[${k}];render()">${esc(p.bank)} · ${p.cur}${impCount(p) ? ' · ' + impCount(p) : ''}</button>`).join('')}</div>` : ''}
-  <div class="card" style="margin:12px 0;padding:2px 14px">
+  <div class="card" style="margin:12px 0;padding:2px 18px">
     <div class="fld"><label>Банк</label><span style="flex:1;text-align:right">${esc(IMP.bank)} · ${IMP.cur}</span></div>
     <div class="fld"><label>В счёт</label><select onchange="impKeep(()=>IMP.acc=this.value)">${accOpts().map(([v, nm]) => `<option value="${v}" ${v === IMP.acc ? 'selected' : ''}>${esc(nm)}</option>`).join('')}</select></div>
     <div class="fld"><label>Начиная с даты</label>${dateBox(IMP.from, "impKeep(()=>{IMP.from=this.value;classify(IMP)})")}</div>
@@ -421,7 +421,7 @@ function vImp() {
     <button class="qb" onclick="impAns('${i.key}','debt')">${i.dir === 'in' ? 'Вернули долг' : 'Дал в долг'}</button><button class="qb" onclick="impAns('${i.key}','own')">Это я себе</button><button class="qb" onclick="impAns('${i.key}','skip')">Не учитывать</button>`}</div></div>`).join('')}` : ''}
   ${left ? '<small class="mut" style="display:block;margin:4px 0 14px">Ответы запоминаются. Можно ответить на часть, закрыть приложение и вернуться позже: вопросы останутся.</small>' : ''}
   <div class="chips" style="margin-bottom:10px"><span class="pill on">К добавлению: ${n}</span><span class="pill">себе: ${cnt(i => i.own)}</span><span class="pill">уже есть: ${cnt(i => i.have || i.auto)}</span></div>
-  <div class="card" style="padding:4px 14px">${list.map(i => `<div class="tx" style="align-items:flex-start"><input type="checkbox" style="width:22px;height:22px;margin-top:6px;flex:none" ${i.on ? 'checked' : ''} ${i.have ? 'disabled' : ''} onchange="impToggle('${i.key}',this.checked)">
+  <div class="card" style="padding:4px 18px">${list.map(i => `<div class="tx" style="align-items:flex-start"><input type="checkbox" style="width:22px;height:22px;margin-top:6px;flex:none" ${i.on ? 'checked' : ''} ${i.have ? 'disabled' : ''} onchange="impToggle('${i.key}',this.checked)">
     <div class="n" style="white-space:normal">${esc(i.merchant)}<small>${dm(i.d)} · ${badge(i) || esc(i.desc.slice(0, 50))}</small>
     ${i.have || i.debt || i.move ? '' : `<select data-k="${i.key}" class="qb" style="margin-top:4px;padding:6px 8px;max-width:100%" onchange="impCat('${i.key}',this.value)"><option value="">— категория —</option>${i.dir === 'out' ? oe : oi}</select>`}</div>
     <div class="a">${amt(i)}</div></div>`).join('') || (left ? '<p class="mut">Ответьте на вопросы выше.</p>' : '<p class="mut">Новых операций нет. Чтобы увидеть более ранние, измените дату выше.</p>')}</div>

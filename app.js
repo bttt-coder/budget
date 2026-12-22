@@ -55,7 +55,7 @@ function save(noSync) { savePend = true; clearTimeout(saveT); saveT = setTimeout
 addEventListener('pagehide', flush);
 function saveL() { localStorage.setItem('budget.local', JSON.stringify(L)); }
 let COL = new Map();
-function reindex() { accMap = new Map(S.accounts.map(a => [a.id, a])); catMap = new Map(S.cats.map(c => [c.id, c])); COL = new Map(['exp', 'inc'].flatMap(ty => [...assignColors(allTops(ty), catIcon)])); countUse(); }
+function reindex() { accMap = new Map(S.accounts.map(a => [a.id, a])); catMap = new Map(S.cats.map(c => [c.id, c])); COL = new Map(['exp', 'inc'].flatMap(ty => [...assignColors(allTops(ty), catIcon)])); PAS = assignPass(); countUse(); }
 // h: hidden. Such an account or category keeps its operations and colour but is not offered anywhere.
 const allTops = type => live(S.cats).filter(c => c.type === type && (!c.parent || !catMap.has(c.parent))).sort(byOrder);
 const topCats = type => allTops(type).filter(c => !c.h).sort(byUse);
@@ -77,7 +77,6 @@ function catIcon(c) {
 }
 const catColor = c => COL.get(topOf(c)?.id) || '#74747c';
 const dim = col => `background:color-mix(in srgb,${col} 24%,#000);color:color-mix(in srgb,${col} 55%,#fff)`;
-const catBox = c => `<div class="i" style="${dim(catColor(c))}">${ic(catIcon(c))}</div>`;
 const box = n => `<div class="i">${ic(n)}</div>`;
 
 /* ---------- money ---------- */
@@ -168,7 +167,7 @@ function back(v) { if (history.state?.v) history.back(); else go(v); }
 const bk = v => `<button class="ib" onclick="back('${v}')" aria-label="Назад">${ic('chevron-left')}</button>`;
 // Opens «Операции» with exactly these records (from «Команда» and «Обзор»).
 function showList(i) { const [label, ids] = LISTS[i]; clearFilters(); fil = { label, ids: new Set(ids) }; go('ops', '', true); }
-function sheetOpen() { const el = $('#sheet'); if (!el.classList.contains('on')) { el.classList.add('on'); depth = 1; history.pushState({ sheet: 1, v: view, s: sub }, ''); } }
+function sheetOpen() { const el = $('#sheet'); if (!el.classList.contains('on')) { el.classList.add('on'); depth = 1; history.pushState({ sheet: 1, v: view, s: sub }, ''); tint(); } }
 addEventListener('popstate', e => {
   if (popSkip > 0) { popSkip--; return; }
   if ($('#sheet').classList.contains('on')) {
@@ -177,20 +176,28 @@ addEventListener('popstate', e => {
   }
   const st = e.state || {}; view = st.v || 'home'; sub = st.s || ''; if (view === 'imp' && !IMP) view = 'home'; render();
 });
+const TM = '<svg viewBox="0 0 24 24" aria-hidden="true"><g fill="currentColor"><rect x="3.5" y="4" width="17" height="4.2" rx="1.2"/><rect x="9.9" y="4" width="4.2" height="16.500" rx="1.2"/><rect x="6.8" y="11.6" width="10.4" height="2.4" rx="1"/></g></svg>';
 function drawNav() {
   const items = [['accs', 'wallet', 'Счета'], ['home', 'chart-donut', 'Категории'], ['ops', 'receipt', 'Операции'], ['debts', 'heart-handshake', 'Долги'], ['rep', 'chart-bar', 'Обзор'], ['team', 'users-group', 'Команда', 1], ['subs', 'repeat', 'Подписки', 1], ['more', 'dots', 'Ещё', 1]];
-  const phone = innerWidth < 900, cur = { cats: 'more', cat: 'more', curs: 'more', sec: 'more', sync: 'more', imp: 'home', real: 'accs', team: phone ? 'rep' : 'team' }[view] || view;
-  $('#nav').innerHTML = '<div class="brand"><img src="icon.svg" width="26" height="26" alt="">T-Money</div><button class="fabb desk" onclick="openTx()">' + ic('plus') + 'Добавить</button>' + items.map(([v, i, n, desk]) =>
-    `<button class="${desk ? 'desk ' : ''}${cur === v ? 'on' : ''}" onclick="go('${v}')"><b>${ic(i)}</b>${n}</button>`).join('');
+  const phone = innerWidth < 900, cur = { cats: 'more', cat: 'more', curs: 'more', sec: 'more', sync: 'more', look: phone ? 'more' : 'look', imp: 'home', real: 'accs', team: phone ? 'rep' : 'team' }[view] || view;
+  $('#nav').innerHTML = '<div class="brand"><i>' + TM + '</i>T-Money</div><div class="tabs">' + items.map(([v, i, n, desk]) =>
+    `<button class="${desk ? 'desk ' : ''}${cur === v ? 'on' : ''}" onclick="go('${v}')"><b>${ic(i)}</b>${n}</button>`).join('') + '</div><button class="lkb desk '+(cur==='look'?'on':'')+'" onclick="go(\'look\')" title="Оформление" aria-label="Оформление"><b>' + ic('palette') + '</b><span>Оформление</span></button><button class="fabb desk" onclick="openTx()">' + ic('plus') + 'Добавить</button>';
 }
 function render() {
   reindex(); drawNav(); LISTS = [];
   const empty = !live(S.accounts).length;
-  $('#main').innerHTML = empty && view !== 'sync' ? vWelcome() : ({ home: vHome, ops: vOps, rep: vRep, subs: vSubs, accs: vAccs, more: vMore, cats: vCats, cat: vCat, curs: vCurs, sec: vSec, sync: vSync, imp: vImp, debts: vDebts, team: vTeam, real: vReal })[view]();
-  fitNames();
+  $('#main').innerHTML = empty && view !== 'sync' ? vWelcome() : ({ home: vHome, ops: vOps, rep: vRep, subs: vSubs, accs: vAccs, more: vMore, cats: vCats, cat: vCat, curs: vCurs, sec: vSec, sync: vSync, imp: vImp, debts: vDebts, team: vTeam, real: vReal, look: vLook })[view]();
+  if (L.hide) maskSums(); fitNames(); tint();
 }
+// «Скрывать суммы»: also the sums inside notes, names of subscriptions and foreign-currency prices.
+function maskSums() { const w = document.createTreeWalker($('#main'), NodeFilter.SHOW_TEXT), re = /\d[\d\s]*(?:[.,]\d+)?\s?(сом|₽|\$|€|₺|฿|USD|KGS)/g; for (let t; t = w.nextNode();) if (/\d/.test(t.data)) t.data = t.data.replace(re, '••• $1'); }
 // A name in the grid of circles takes up to two lines. A word that is still too wide for its column gets smaller letters.
-function fitNames() { for (const e of document.querySelectorAll('.cg .nm')) { e.classList.remove('s', 'xs'); if (e.scrollWidth > e.clientWidth + 1) { e.classList.add('s'); if (e.scrollWidth > e.clientWidth + 1) e.classList.add('xs'); } } }
+// Big figures are made smaller until they fit their place.
+function fitNames() {
+  for (const e of document.querySelectorAll('.cg .nm')) { e.classList.remove('s', 'xs'); if (e.scrollWidth > e.clientWidth + 1) { e.classList.add('s'); if (e.scrollWidth > e.clientWidth + 1) e.classList.add('xs'); } }
+  for (const e of document.querySelectorAll('#main .fit')) { e.style.fontSize = ''; const w = e.clientWidth; if (w && e.scrollWidth > w + 1) e.style.fontSize = Math.floor(parseFloat(getComputedStyle(e).fontSize) * w / e.scrollWidth * .985 * 10) / 10 + 'px'; }
+}
+document.fonts?.addEventListener('loadingdone', fitNames);
 function txRow(t) {
   const a = accMap.get(t.acc), c = catMap.get(t.cat);
   if (DEBT[t.t]) return `<button class="tx" onclick="editDebt('${t.id}')">${box('heart-handshake')}<div class="n">${DEBT[t.t][0]}: ${esc(t.who)}<small>${esc([t.note, a?.name].filter(Boolean).join(' · '))}</small></div><div class="a ${DEBT[t.t][1] > 0 ? 'pos' : ''}">${DEBT[t.t][1] > 0 ? '+' : '−'}${money(t.amt, a?.cur)}</div></button>`;
@@ -204,9 +211,8 @@ function monthNav() { const [y, m] = month.split('-').map(Number); return `<div 
 function shiftMonth(n) { const [y, m] = month.split('-').map(Number); const d = yearMode() ? new Date(y + n, m - 1, 1) : new Date(y, m - 1 + n, 1); month = iso(d).slice(0, 7); render(); slideIn(n); }
 // The new month slides in from the side it came from.
 function slideIn(n) {
-  const mn = $('#main .mn'); if (!mn || !mn.animate || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  const els = []; for (let e = mn.nextElementSibling; e; e = e.nextElementSibling) els.push(e);
-  if (mn.parentElement !== $('#main')) for (let e = mn.parentElement.nextElementSibling; e; e = e.nextElementSibling) if (!e.classList.contains('fab')) els.push(e);
+  if (!document.body.animate || matchMedia('(prefers-reduced-motion: reduce)').matches) return; const mn = $('#main .mn'), els = [...document.querySelectorAll('#main .sl')];
+  if (!els.length && mn) { let top = mn; while (top.parentElement && top.parentElement.childElementCount < 2) top = top.parentElement; if (top.closest('.hero')) top = top.closest('.hero'); for (let e = top.nextElementSibling; e; e = e.nextElementSibling) els.push(e); }
   for (const e of els) e.animate([{ transform: `translateX(${n > 0 ? 36 : -36}px)`, opacity: .2 }, { transform: 'none', opacity: 1 }], { duration: 190, easing: 'ease-out' });
 }
 // A swipe left opens the next month, a swipe right the previous one, on every screen that has the month switch.
@@ -226,6 +232,245 @@ addEventListener('touchend', e => {
   if (Math.abs(dx) >= 60 && Math.abs(dx) > 1.8 * Math.abs(dy) && Date.now() - s.t < 800 && $('#main .mn')) shiftMonth(dx < 0 ? 1 : -1);
 }, { passive: true });
 
+/* ---------- look: four styles, light and dark. Chosen on every device separately ---------- */
+const STYLES = { les: ['Лес и лайм', 'тёмно-зелёный и лайм', 1], neon: ['Неон', 'чёрный и светящийся лайм'], stopka: ['Стопка', 'категории яркими картами', 1], karty: ['Карты', 'счета как банковские карты', 1] }; // 1: there is a light version too
+const darkQ = matchMedia('(prefers-color-scheme: dark)');
+const styleNow = () => STYLES[L.style] ? L.style : 'les', is = s => styleNow() === s;
+const themeOf = s => !STYLES[s][2] || L.theme === 'dark' || L.theme !== 'light' && darkQ.matches ? 'dark' : 'light';
+function applyLook() { const d = document.documentElement.dataset; d.style = styleNow(); d.theme = themeOf(d.style); }
+function setLook(k, v) { L[k] = v; saveL(); applyLook(); render(); }
+darkQ.addEventListener('change', () => { applyLook(); tint(); });
+// The phone's status bar takes the colour of what is right under it.
+function tint() { const h = innerWidth < 900 && !$('#sheet').classList.contains('on') && $('#main .hero'), css = getComputedStyle(h || document.body), c = css.backgroundColor; document.querySelector('meta[name=theme-color]').content = h && /, 0\)$|transparent/.test(c) ? getComputedStyle(document.body).backgroundColor : c; }
+function vLook() {
+  const st = styleNow(), th = L.theme === 'light' || L.theme === 'dark' ? L.theme : 'auto', n = '282 353 $';
+  const art = { les: `<i class="q1"><b>${n}</b></i><i class="q2"></i><i class="q2 s"></i>`, neon: `<b>${n}</b><i class="q3"></i><i class="q3 m"></i><i class="q3 s"></i>`, stopka: `<b>${n}</b>${['#ff8ed0', '#ff7b45', '#ffd447', '#4fdcae'].map(c => `<i class="q4" style="background:${c}"></i>`).join('')}`, karty: `<b>${n}</b>${['#2f5bea', '#d62b3b', '#dfb457', '#0f7a57'].map(c => `<i class="q4" style="background:${c}"></i>`).join('')}` };
+  return `<div class="nrw"><div class="r">${bk('more')}<b>Оформление</b><span class="ib"></span></div>
+  <div class="lks">${Object.entries(STYLES).map(([k, [nm, ds]]) => `<button class="lk ${st === k ? 'on' : ''}" aria-pressed="${st === k}" onclick="setLook('style','${k}')"><span class="lp" data-style="${k}" data-theme="${themeOf(k)}">${art[k]}</span><b>${nm}</b><small class="mut">${ds}</small></button>`).join('')}</div>
+  <div class="day">Светлая или тёмная</div>
+  <div class="seg wide">${[['auto', 'Как в телефоне'], ['light', 'Светлая'], ['dark', 'Тёмная']].map(([k, nm]) => `<button class="${th === k ? 'on' : ''}" aria-pressed="${th === k}" onclick="setLook('theme','${k}')">${WIN && k === 'auto' ? 'Как в Windows' : nm}</button>`).join('')}</div>
+  <small class="mut" style="display:block;margin-top:12px">${STYLES[st][2] ? '' : 'Этот стиль бывает только тёмным. '}Выбор запоминается на этом устройстве: на телефоне и на компьютере стили могут быть разными.</small></div>`;
+}
+// Bright colours for «Стопка»: every category gets the one closest in hue to its own colour, and keeps it from month to month.
+const PASS = ['#ff8ed0', '#ff7b45', '#ffd447', '#c4ef4b', '#4fdcae', '#5cc6ff', '#7c9bff', '#b795ff', '#ff6f6f', '#8fe3df', '#ffb27a', '#f3ead9', '#e59bff', '#a6e88f', '#ffc2d1', '#9fd3ff', '#e3c56a', '#cfc9f7', '#c3c8d4', '#ffdcb0', '#d9f2a0', '#ff9fb5'];
+let PAS = new Map();
+function assignPass() {
+  const hue = h => { const [, a, b] = oklab(h); return [Math.atan2(b, a), Math.hypot(a, b)]; }, P = PASS.map(h => [h, hue(h)]), out = new Map();
+  for (const ty of ['exp', 'inc']) { let free = P.slice(); for (const c of allTops(ty)) { if (!free.length) free = P.slice(); const [h, ch] = hue(COL.get(c.id) || '#74747c'), d = ([, [x, xc]]) => ch < .03 ? xc : Math.abs(Math.atan2(Math.sin(x - h), Math.cos(x - h))) + (xc < .06 ? 1 : 0), best = free.reduce((a, b) => d(b) < d(a) ? b : a); free = free.filter(x => x !== best); out.set(c.id, best[0]); } }
+  return out;
+}
+const passColor = c => PAS.get(topOf(c)?.id) || '#d9d9e3';
+const catVars = c => `--c:${catColor(c)};--p:${passColor(c)}`;
+const catBox = c => `<div class="i cc" style="${catVars(c)}">${ic(catIcon(c))}</div>`;
+
+/* ---------- pieces used by all styles ---------- */
+// Opens and closes a category in place. (Inside onclick the word «open» means document.open, so the set is reached from here.)
+function tog(id) { if (!open.delete(id)) open.add(id); render(); }
+const MONTHS_IN = ['январе', 'феврале', 'марте', 'апреле', 'мае', 'июне', 'июле', 'августе', 'сентябре', 'октябре', 'ноябре', 'декабре'];
+const monthName = m => MONTHS[+m.slice(5, 7) - 1], whenOf = pre => pre.length === 4 ? pre : monthName(pre) + ' ' + pre.slice(0, 4);
+const totalAll = () => { const bal = balances(), M = MAINC(); return live(S.accounts).reduce((s, a) => s + conv(bal.get(a.id) || 0, a.cur, M), 0); };
+// Width of the page content, for the charts that are drawn to size.
+const pageW = () => innerWidth < 900 ? Math.min(innerWidth, 560) - 36 : is('stopka') || is('karty') ? Math.min(1320, innerWidth - 280) : Math.min(1368, innerWidth - 72);
+function headIcons() { const s = syncState(); return `<span class="hi"><button class="ib cl ${s[2]}" onclick="tapCloud()" aria-label="${s[3]}" title="${s[3]}">${ic(s[0])}${s[2] === 'pos' ? '' : `<small>${s[1]}</small>`}</button><button class="ib phb" onclick="go('look')" aria-label="Оформление">${ic('palette')}</button><button class="ib phb" onclick="go('more')" aria-label="Настройки">${ic('user-circle')}</button></span>`; }
+const acts = () => `<div class="acts"><button class="a1" onclick="openTx(null,'e')">Расход</button><button onclick="openTx(null,'i')">Доход</button><button onclick="openTx(null,'x')">Обмен</button></div>`;
+function monthLine() { const o = savedIn(month), m = 'в ' + MONTHS_IN[+month.slice(5) - 1]; return !o.i && !o.e ? m + ' записей ещё нет' : o.s >= 0 ? `${m} отложили ${mv(o.s)}` : `${m} потратили ${mv(o.e)}`; }
+// What is usual for a category (and for all together): the average of the six months before the chosen one.
+function usual(type) {
+  const [y, m] = month.split('-').map(Number), from = iso(new Date(y, m - 7, 1)).slice(0, 7), tot = new Map(), seen = new Set(); let all = 0;
+  for (const t of S.tx) { if (t.x || t.t !== type) continue; const p = t.d.slice(0, 7); if (p < from || p >= month) continue; seen.add(p); const id = topOf(catMap.get(t.cat))?.id || t.cat, v = val(t); tot.set(id, (tot.get(id) || 0) + v); all += v; }
+  const n = seen.size, ok = n >= 3; return { of: id => ok ? (tot.get(id) || 0) / n : 0, all: ok ? all / n : 0 };
+}
+// How many times more than usual; 0 when there is nothing to say.
+const timesOf = (v, u) => { const k = u > 0 ? v / u : 0; return k >= 1.45 && conv(v - u, MAINC(), 'USD') >= 30 ? k >= 10 ? Math.round(k) : Math.round(k * 10) / 10 : 0; };
+const timesTxt = k => !k ? '' : k > 20 ? 'намного больше обычного' : `в ${String(k).replace('.', ',')} ${Number.isInteger(k) && (k % 10 < 2 || k % 10 > 4 || k > 10 && k < 20) ? 'раз' : 'раза'} больше обычного`;
+const timesTag = k => !k ? '' : '×' + (k > 20 ? '20+' : String(k).replace('.', ','));
+// Categories of a month or a year, the biggest first. A category with subcategories opens in place, the others show their operations.
+function catLines(type, pre, n) {
+  const { rows, sum } = repGroups(type, pre), us = type === 'e' && pre.length === 7 ? usual(type) : null, when = whenOf(pre), list = (label, ids) => LISTS.push([label + ' · ' + when, ids]) - 1, share = v => { const p = sum ? v / sum * 100 : 0; return (p < 1 ? '<1' : Math.round(p)) + '%'; };
+  return rows.slice(0, n || rows.length).map(([id, o]) => {
+    const c = catMap.get(id), name = c?.name || 'Без категории', op = open.has(id), many = o.kids.size > 0, u = us ? us.of(id) : 0, k = timesOf(o.v, u), mx = (us ? Math.max(o.v, u) : rows[0][1].v) * 1.02 || 1;
+    return `<div class="rp"><button class="tx" ${many ? `aria-expanded="${op}"` : ''} onclick="${many ? `tog('${id}')` : `showList(${list(name, o.ids)})`}">${catBox(c)}<div class="n"><span class="nn">${esc(name)}</span>${many ? `<span class="chv">${ic(op ? 'chevron-up' : 'chevron-down')}</span>` : ''}${k ? `<b class="tb">${timesTag(k)}</b><small class="tw">${timesTxt(k)}</small>` : ''}<div class="bar ${k ? 'hot' : ''}" style="--w:${sum ? (o.v / sum * 100).toFixed(1) : 0}%;--v:${(o.v / mx * 100).toFixed(1)}%;--u:${(u / mx * 100).toFixed(1)}%;${catVars(c)}"><i></i>${u ? '<u></u>' : ''}</div></div><div class="a">${mv(o.v)}<small>${share(o.v)}</small></div></button>
+    ${op && many ? [...o.kids].sort((a, b) => b[1].v - a[1].v).map(([q, x]) => `<button class="r kid" onclick="showList(${list(catName(q), x.ids)})"><span class="cut">${ic(catIcon(catMap.get(q)))} ${esc(catMap.get(q)?.name)}</span><span>${mv(x.v)}</span></button>`).join('') + `<button class="r kid mut" onclick="showList(${list(name, o.ids)})"><span>Все операции: ${o.ids.length}</span><span>${ic('chevron-right')}</span></button>` : ''}</div>`;
+  }).join('');
+}
+// Income and spending of every month of the year. A tap opens the month.
+function yearBars() {
+  const y = month.slice(0, 4), v = MONTHS.map((_, k) => savedIn(y + '-' + pad(k + 1))), max = Math.max(1, ...v.flatMap(o => [o.i, o.e])), h = x => x > 0 ? Math.max(1.5, x / max * 100).toFixed(1) : 0;
+  return `<div class="yb"><div class="r"><b>${y} год</b><span class="lg"><i class="in"></i>доходы<i class="ex"></i>расходы</span></div><div class="ybs">${v.map((o, k) => { const m = y + '-' + pad(k + 1), t = `${MONTHS[k]}: доходы ${mv(o.i)}, расходы ${mv(o.e)}`; return `<button class="${!repYear && m === month ? 'on' : ''}" title="${t}" aria-label="${t}" onclick="month='${m}';repYear=false;render()"><span><i class="in" style="height:${h(o.i)}%"></i><i class="ex" style="height:${h(o.e)}%"></i></span><small>${MONTHS[k].slice(0, 3)}</small></button>`; }).join('')}</div></div>`;
+}
+// The block on top of «Обзор»: how much of the income is left.
+function saveHero(pre, seg) {
+  const o = savedIn(pre), neon = is('neon'), run = running(pre), none = !o.i && !o.e, bad = o.s < 0, sv = o.pc == null ? 0 : Math.round(o.pc), money$ = none || bad || neon;
+  const [lab, big] = none ? ['Записей нет', mv(0)] : bad ? run ? ['Потратили', mv(o.e)] : ['Перерасход', mv(-o.s)] : neon ? [`Отложили ${sv}% от дохода`, sgn(o.s)] : ['Отложили', sv + '%'];
+  const part = (p, t) => p < 12 ? '' : p < 36 ? p + '%' : t + ' ' + p + '%', word = none ? 'пока пусто' : o.i > 0 ? run ? 'доходов пока меньше' : 'доходов меньше, чем расходов' : run ? 'доходов пока нет' : 'доходов не было';
+  return `<div class="hero lime sh"><div class="r">${seg || ''}${monthNav()}</div><div class="sl"><div class="g ${neon ? '' : 'fit'} sv ${money$ ? 'm' : ''}"><span>${lab}</span> <b class="${neon ? 'fit' : ''}">${big}</b></div>
+  <div class="r io"><button onclick="repType='i';go('rep')">Доходы <b>${mv(o.i)}</b></button><button onclick="repType='e';go('rep')">Расходы <b>${mv(o.e)}</b></button></div>
+  <div class="spl">${none || bad ? `<i style="width:100%">${word}</i>` : `<i style="width:${100 - sv}%">${part(100 - sv, 'потратили')}</i><u>${part(sv, 'отложили')}</u>`}</div>
+  ${neon && !none && !bad ? '' : `<div class="r hf"><span>${bad && run ? 'месяц ещё не закончился' : 'доходы минус расходы'}</span><b>${sgn(o.s)}</b></div>`}</div></div>`;
+}
+const niceStep = v => { const p = 10 ** Math.floor(Math.log10(v || 1)); return [1, 2, 2.5, 5, 10].find(k => k * p >= v) * p; };
+const axis = v => L.hide ? '' : v >= 1e6 ? num(v / 1e6) + ' млн' : v >= 1000 ? num(v / 1000) + ' тыс' : num(v);
+// How the month's spending grew day by day, against a usual month.
+function climb(type, W, H) {
+  const [y, m] = month.split('-').map(Number), n = new Date(y, m, 0).getDate(), day = Array(n + 1).fill(0), us = usual(type).all; let last = running(month) ? +today().slice(8) : month > today().slice(0, 7) ? 1 : n;
+  for (const t of S.tx) if (!t.x && t.t === type && t.d.startsWith(month)) { const k = +t.d.slice(8); day[k] += val(t); if (k > last) last = k; }
+  const run = []; let s = 0; for (let i = 1; i <= last; i++) run.push(s += day[i]);
+  const top = Math.max(s, us, 1), st = niceStep(top / 3), l = 52, x = i => l + i * (W - l - 12) / (n - 1), Y = v => H - 26 - v / (top * 1.08) * (H - 40), ticks = []; for (let v = 0; v <= top * 1.08; v += st) ticks.push(v);
+  let p = `M${x(0).toFixed(1)},${Y(run[0]).toFixed(1)}`; run.forEach((v, i) => { if (i) p += `H${x(i).toFixed(1)}V${Y(v).toFixed(1)}`; }); const e = run.length - 1, over = s > us;
+  return `<svg class="ch" viewBox="0 0 ${W} ${H}" role="img" aria-label="Как росли ${type === 'i' ? 'доходы' : 'расходы'} за месяц"><defs><linearGradient id="clg" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="var(--bar)" stop-opacity=".28"/><stop offset="1" stop-color="var(--bar)" stop-opacity="0"/></linearGradient></defs>${ticks.map(v => `<line x1="${l}" x2="${W}" y1="${Y(v)}" y2="${Y(v)}" class="gl"/><text x="${l - 8}" y="${Y(v) + 4}" text-anchor="end">${axis(v)}</text>`).join('')}<path d="${p}V${H - 26}H${x(0)}Z" fill="url(#clg)"/>${us ? `<line x1="${l}" x2="${W}" y1="${Y(us)}" y2="${Y(us)}" class="us"/><text x="${over ? W - 4 : l + 6}" y="${Y(us) + (over ? 17 : -8)}" text-anchor="${over ? 'end' : 'start'}" class="ut">обычный месяц ${mv(us)}</text>` : ''}<path d="${p}" class="ln"/><circle cx="${x(e)}" cy="${Y(run[e])}" r="6" class="dt"/>${[1, 10, 20, n].map((d, i) => `<text x="${x(d - 1)}" y="${H - 7}" text-anchor="${i === 3 ? 'end' : i ? 'middle' : 'start'}">${d}${i ? '' : ' ' + MONTHS_OF[m - 1]}</text>`).join('')}</svg>`;
+}
+// Savings added up from January to now.
+function savedArea(W, H) {
+  const y = month.slice(0, 4), now = today().slice(0, 7), d = []; let s = 0; for (let k = 1; k <= 12 && y + '-' + pad(k) <= now; k++) d.push(s += savedIn(y + '-' + pad(k)).s); if (d.length < 2) return ['', 0];
+  const lo = Math.min(0, ...d), hi = Math.max(1, ...d), st = niceStep((hi - lo) / 3), l = 58, x = i => l + i * (W - l - 16) / 11, Y = v => H - 26 - (v - lo) / ((hi - lo) * 1.08) * (H - 40), q = d.map((v, i) => [x(i), Y(v)]), ticks = []; for (let v = Math.ceil(lo / st) * st; v <= hi * 1.08; v += st) ticks.push(v);
+  let c = `M${q[0]}`; for (let i = 1; i < q.length; i++) { const m = (q[i - 1][0] + q[i][0]) / 2; c += `C${m},${q[i - 1][1]} ${m},${q[i][1]} ${q[i]}`; }
+  return [`<svg class="ch" viewBox="0 0 ${W} ${H}" role="img" aria-label="Отложено с начала года"><defs><linearGradient id="arg" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="var(--pos)" stop-opacity=".4"/><stop offset="1" stop-color="var(--pos)" stop-opacity="0"/></linearGradient></defs>${ticks.map(v => `<line x1="${l}" x2="${W}" y1="${Y(v)}" y2="${Y(v)}" class="gl"/><text x="${l - 8}" y="${Y(v) + 4}" text-anchor="end">${v < 0 ? '−' + axis(-v) : axis(v)}</text>`).join('')}<path d="${c}L${x(d.length - 1)},${Y(lo)}L${x(0)},${Y(lo)}Z" fill="url(#arg)"/><path d="${c}" class="ln ps"/><circle cx="${q.at(-1)[0]}" cy="${q.at(-1)[1]}" r="6" class="dt ps"/>${MONTHS.map((m, i) => `<text x="${x(i)}" y="${H - 6}" text-anchor="middle">${m.slice(0, 3)}</text>`).join('')}</svg>`, s];
+}
+// One bar cut into the colours of the categories; what is left of the income is striped.
+function segBar(rows, sum, of, cls) {
+  const big = rows.filter(([, o]) => o.v / of >= .012).slice(0, 9), rest = sum - big.reduce((s, [, o]) => s + o.v, 0), free = of > sum ? (of - sum) / of * 100 : 0, w = v => (v / of * 100).toFixed(2);
+  return `<div class="sgb ${cls || ''}">${big.map(([id, o]) => `<i style="width:${w(o.v)}%;background:${catColor(catMap.get(id))}"></i>`).join('')}${rest / of > .004 ? `<i style="width:${w(rest)}%;background:#74747c"></i>` : ''}${free ? `<u>${free < 12 ? '' : free < 34 ? Math.round(free) + '%' : 'отложили ' + Math.round(free) + '%'}</u>` : ''}</div>`;
+}
+function flowCard(pre, seg) {
+  const o = savedIn(pre), { rows, sum } = repGroups('e', pre), mx = Math.max(o.i, o.e, 1);
+  return `<div class="card fl"><div class="r">${seg || ''}${monthNav()}</div><div class="sl"><button class="r" onclick="repType='i';go('rep')"><span>Доходы</span><b class="${o.i ? 'pos' : 'mut'}">${mv(o.i)}</b></button><div class="inb"><i style="width:${o.i / mx * 100}%"></i></div><button class="r" onclick="repType='e';go('rep')"><span>Расходы</span><b>${mv(o.e)}</b></button>${segBar(rows, sum, mx)}<div class="r hf"><span class="mut">${o.s < 0 && running(pre) ? 'месяц ещё не закончился' : 'доходы минус расходы'}</span><b class="${o.s < 0 ? 'neg' : 'pos'}">${sgn(o.s)}</b></div></div></div>`;
+}
+
+/* ---------- «Счета» ---------- */
+function vAccs() {
+  const bal = balances(), accs = shownAccs(), hid = live(S.accounts).filter(a => !accs.includes(a)).sort(byOrder), M = MAINC(), R = realInfo(), D = { bal, accs, M, total: totalAll() };
+  const check = setRow('receipt', 'Сверка', R ? R.text : 'сколько денег на самом деле и сколько по учёту', "go('real')", R && !R.ok ? `<b class="${R.diff > 0 ? 'neg' : 'pos'}">${R.diff > 0 ? '−' : '+'}${mv(Math.abs(R.diff))}</b>` : ''), off = R && !R.ok;
+  D.diff = off ? `<div class="card adm0">${check}</div>` : '';
+  D.admin = `<div class="card adm">${off ? '' : check}${setRow('plus', 'Новый счёт', 'банк, наличные, вклад или крипта', 'editAcc()')}${hid.length ? hidHead(hid.length) + (hidOpen ? hid.map(a => hidRow(box('wallet'), a.name, `unhide('accounts','${a.id}')`)).join('') : '') : ''}</div>`;
+  return is('karty') ? accsCards(D) : accsHero(D);
+}
+const depTo = a => a.dep.to.split('-').reverse().join('.');
+const depLine = (a, f) => f ? `<div class="dep"><div><small>за ${monthName(f.next.d).toLowerCase()}</small>+${money(Math.round(f.next.v), a.cur)}</div><div><small>в конце будет</small>${money(Math.round(f.end), a.cur)}</div></div>` : '';
+const coin = c => CRYPTO[c] ? ic('currency-bitcoin') : c === 'KGS' ? 'с' : sym(c).length < 3 ? sym(c) : c[0];
+const accNote = (a, b, M) => a.dep ? `${num(a.dep.pct)} % в год до ${depTo(a)}` : a.cur !== M ? '≈ ' + mv(conv(b, a.cur, M)) : CRYPTO[a.cur] ? 'крипта' : 'главная валюта';
+const ACC_P = { USD: '#4fdcae', KGS: '#ff6f6f', EUR: '#5cc6ff', RUB: '#b795ff' };
+function accsHero({ bal, accs, M, total, diff, admin }) {
+  const card = a => { const b = bal.get(a.id); return `<button class="card" style="--p:${a.dep ? '#ffd447' : ACC_P[a.cur] || '#f3ead9'}" onclick="editAcc('${a.id}')"><div class="ah"><span class="coin">${coin(a.cur)}</span><b class="cut">${esc(a.name)}</b></div><div class="av"><div class="g fit">${money(b, a.cur)}</div><small>${accNote(a, b, M)}</small></div>${a.dep ? depLine(a, depForecast(a)) : ''}</button>`; };
+  const e = repGroups('e', month), inc = monthStats('i', month).sum;
+  return `<div class="acg"><div><div class="hero"><div class="r"><span class="hl">Все деньги</span>${headIcons()}</div><div class="g fit xl">${mv(total)}</div><div class="hs">${monthLine()}</div>${acts()}</div>
+  <div class="ac">${accs.map(card).join('')}</div>${diff}</div>
+  <div><div class="deskb">${saveHero(month)}</div><button class="r lh phb" onclick="repType='e';repYear=false;go('rep')"><b>Расходы, ${monthName(month).toLowerCase()}</b><b>${mv(e.sum)}</b></button><button class="r lh2 phb" onclick="repType='i';repYear=false;go('rep')"><span>Доходы</span><b class="${inc ? 'pos' : ''}">${mv(inc)}</b></button>
+  <div class="lines col2 cut6 sl">${catLines('e', month, 12) || '<p class="mut">За этот месяц расходов ещё нет.</p>'}</div>${e.rows.length > 6 ? `<button class="btn sec phb" onclick="repType='e';repYear=false;go('rep')">Все категории: ${e.rows.length}</button>` : ''}</div>${admin}</div>`;
+}
+// Bank cards: every currency has its own picture, like on real notes and flags.
+const ell = (n, c, x, y, rx, ry) => Array.from({ length: n }, (_, k) => `<ellipse cx="${x}" cy="${y}" rx="${rx}" ry="${ry}" transform="rotate(${k * 180 / n} ${x} ${y})" fill="none" stroke="${c}" stroke-width=".7"/>`).join('');
+const CARD_ART = { sun: () => `<g transform="translate(300,110)" fill="#ffd100" opacity=".26">${Array.from({ length: 40 }, (_, k) => `<path d="M0,-58L4,-92L-4,-92Z" transform="rotate(${k * 9})"/>`).join('')}<circle r="50"/></g>`, stars: () => `<g transform="translate(300,110)" fill="#ffd84a" opacity=".36">${Array.from({ length: 12 }, (_, k) => { const a = k * Math.PI / 6; return `<path d="M0,-10 2.4,-3.1 9.5,-3.1 3.8,1.2 5.9,8.1 0,3.9 -5.9,8.1 -3.8,1.2 -9.5,-3.1 -2.4,-3.1Z" transform="translate(${(Math.sin(a) * 72).toFixed(1)},${(-Math.cos(a) * 72).toFixed(1)})"/>`; }).join('')}</g>` };
+const CARD_LOOK = a => a.dep ? ['linear-gradient(120deg,#f7dd93,#c08b2c 48%,#f2d383 78%,#b57f22)', '#2b1c00', ell(22, 'rgba(70,40,0,.16)', 300, 100, 140, 60)] : { USD: ['linear-gradient(125deg,#0f7a57,#07281f 62%,#0e5a43)', '#fff', ell(26, 'rgba(180,255,220,.2)', 285, 108, 150, 52)], KGS: ['linear-gradient(125deg,#ef3340,#8d0f22)', '#fff', CARD_ART.sun()], EUR: ['linear-gradient(125deg,#2f5bea,#0c1f6b)', '#fff', CARD_ART.stars()], RUB: ['linear-gradient(125deg,#6d5bd0,#2a1f63)', '#fff', ell(18, 'rgba(255,255,255,.16)', 300, 110, 120, 70)] }[a.cur] || ['linear-gradient(125deg,#4b5262,#1c1f27)', '#fff', ell(20, 'rgba(255,255,255,.13)', 295, 108, 145, 46)];
+const CHIP = '<svg class="chip" viewBox="0 0 40 30"><rect width="40" height="30" rx="7" fill="#e9c778"/><path d="M0 10h13v10H0M40 10H27v10h13M13 0v30M27 0v30" stroke="#94702c" stroke-width="1.2" fill="none"/></svg>';
+function accsCards({ bal, accs, M, total, diff, admin }) {
+  const o = savedIn(month), mn = monthName(month).toLowerCase(), { rows, sum } = repGroups('e', month), when = whenOf(month), [ar, sv] = innerWidth < 900 ? ['', 0] : savedArea(Math.max(420, innerWidth < 1181 ? innerWidth - 264 : pageW() - 474), 230);
+  const card = (a, i) => { const b = bal.get(a.id), [bg, fg, art] = CARD_LOOK(a); return `<button class="bk ${i ? '' : 'f'}" style="background:${bg};color:${fg};z-index:${40 - i}" onclick="editAcc('${a.id}')"><svg class="art" viewBox="0 0 376 216" preserveAspectRatio="xMaxYMid slice" aria-hidden="true">${art}</svg><span class="r"><b class="cut">${esc(a.name)}</b><b class="ba">${money(b, a.cur)}</b></span>${CHIP}<span class="bb"><span class="g fit">${money(b, a.cur)}</span><small>${accNote(a, b, M)}</small></span></button>`; };
+  const act = (i, n, f, w) => `<button class="${w ? 'w' : ''}" onclick="${f}"><i>${ic(i)}</i>${n}</button>`;
+  return `<div class="ck"><div class="r tp"><div><span class="mut">Все деньги</span><div class="g fit xl">${mv(total)}</div></div><div class="tr">${headIcons()}${o.i || o.e ? `<span class="gp ${o.s < 0 ? 'n' : ''}">${mn} ${sgn(o.s)}</span>` : ''}</div></div>
+  <div class="bks">${accs.map(card).join('')}</div>
+  <div class="ra">${act('minus', 'Расход', "openTx(null,'e')", 1)}${act('plus', 'Доход', "openTx(null,'i')")}${act('arrows-exchange', 'Обмен', "openTx(null,'x')")}${act('heart-handshake', 'Долг', "editDebt(null,'l')")}</div>${diff}
+  <div class="card phb sl" style="padding:14px 16px"><button class="r" style="width:100%;margin-bottom:10px" onclick="repType='e';repYear=false;go('rep')"><b>Расходы в ${MONTHS_IN[+month.slice(5) - 1]}</b><b>${mv(sum)}</b></button>${rows.length ? segBar(rows, sum, sum || 1, 'th') : ''}<div class="lgd">${rows.slice(0, 8).map(([id, x]) => { const c = catMap.get(id), nm = c?.name || 'Без категории'; return `<button onclick="showList(${LISTS.push([nm + ' · ' + when, x.ids]) - 1})"><i style="background:${catColor(c)}"></i><span class="cut">${esc(nm)}</span> ${mv(x.v)}</button>`; }).join('') || '<small class="mut">Пока пусто.</small>'}</div></div>
+  <div class="ckd"><div class="deskb">${ar ? `<div class="card" style="padding:16px 20px"><div class="r"><b>Отложено с начала года</b><b class="g ${sv < 0 ? 'neg' : 'pos'}" style="font-size:22px">${sgn(sv)}</b></div>${ar}</div>` : ''}<div class="card" style="padding:12px 20px"><div class="r"><b>Последние операции</b><button class="mut" onclick="go('ops')">все ${ic('chevron-right')}</button></div>${sortedTx().slice(0, 6).map(txRow).join('')}</div></div>
+  <div class="deskb">${flowCard(month)}<div class="card sl" style="padding:4px 18px">${catLines('e', month, 8) || '<p class="mut">За этот месяц расходов ещё нет.</p>'}</div></div></div>${admin}</div>`;
+}
+
+/* ---------- «Категории» ---------- */
+let showAll = false;
+function monthStats(type, pre) {
+  const tot = new Map(); let sum = 0;
+  for (const t of S.tx) { if (t.x || t.t !== type || !t.d.startsWith(pre)) continue; const c = catMap.get(t.cat), p = c?.parent && catMap.has(c.parent) ? c.parent : t.cat, v = val(t); tot.set(p, (tot.get(p) || 0) + v); sum += v; }
+  return { tot, sum };
+}
+const homeType = () => repType === 'i' ? 'i' : 'e';
+const flip = "repType=repType==='i'?'e':'i';";
+// A circle of a category: tap it to enter an amount.
+const catCell = (c, v) => `<button onclick="openTx(null,null,'${c.id}')"><div class="nm">${esc(c.name)}</div><div class="ci cc ${v ? 'fl' : ''}" style="${catVars(c)}">${ic(catIcon(c))}</div><small class="${v ? '' : 'mut'}">${v ? mv(v) : '0'}</small></button>`;
+const moreCell = n => `<button onclick="showAll=!showAll;render()"><div class="nm">${showAll ? 'Свернуть' : 'Ещё ' + n}</div><div class="ci">${ic(showAll ? 'chevron-up' : 'chevron-down')}</div><small>&nbsp;</small></button>`;
+function homeTail() {
+  const soon = iso(new Date(Date.now() + 3 * 864e5)), due = live(S.rec).filter(r => r.active && r.next <= soon).sort((a, b) => a.next < b.next ? -1 : 1), qn = IMPS.reduce((s, p) => s + impCount(p), 0), ds = debtSummary();
+  return { stmt: `<button class="pill st ${qn ? 'q' : ''}" onclick="${IMPS.length ? "go('imp')" : 'pickStmt()'}">${ic('building-bank')} ${!IMPS.length ? 'Загрузить выписку' : qn ? `Выписка: ${qn} ${plural(qn, 'вопрос', 'вопроса', 'вопросов')}` : 'Выписка: проверить и добавить'}</button>`,
+    due: due.length ? `<div class="card due"><div class="r"><b>${ic('bell')} Скоро спишется</b><button class="mut" onclick="go('subs')">все ${ic('chevron-right')}</button></div>${due.map(recRow).join('')}</div>` : '',
+    debts: ds ? `<button class="card ln" onclick="go('debts')"><b>${ic('heart-handshake')} Долги</b><small class="mut" style="display:block">${esc(ds)}</small></button>` : '' };
+}
+const FAB = `<button class="fab plus" onclick="openTx()" aria-label="Добавить">${ic('plus')}</button>`;
+function vHome() { return is('neon') ? homeNeon() : is('stopka') ? homeStack() : homeGrid(); }
+// Every category as a circle around the month's donut.
+function homeGrid() {
+  const type = homeType(), { tot, sum } = monthStats(type, month), other = monthStats(type === 'e' ? 'i' : 'e', month).sum;
+  const since = iso(new Date(Date.now() - 200 * 864e5)), used = new Set();
+  for (const t of S.tx) if (!t.x && t.d >= since && t.cat) used.add(topOf(catMap.get(t.cat))?.id);
+  // 11 categories and «Ещё» fill the grid around the circle. What has spending this month is never hidden; then come the ones in use.
+  const ty = type === 'e' ? 'exp' : 'inc', tops = [...topCats(ty), ...allTops(ty).filter(c => c.h && tot.has(c.id))], N = 11, rank = c => tot.has(c.id) ? 0 : used.has(c.id) ? 1 : 2;
+  const pick = new Set(tops.slice().sort((a, b) => rank(a) - rank(b)).slice(0, Math.max(N, tops.filter(c => tot.has(c.id)).length)).map(c => c.id));
+  const shown = showAll || tops.length <= Math.max(N, pick.size) + 1 ? tops : tops.filter(c => pick.has(c.id)), more = tops.length - shown.length, big = mv(sum), T = homeTail();
+  const cells = shown.map(c => catCell(c, tot.get(c.id) || 0)).join('') + (more > 0 || showAll && tops.length > Math.max(N, pick.size) + 1 ? moreCell(more) : '');
+  const donut = `<button class="dn ${shown.length < 8 ? 'top' : ''}" onclick="${flip}render()" aria-label="Показать ${type === 'e' ? 'доходы' : 'расходы'}">${ring([...tot], sum, 3.6)}<div><div><small class="mut">${type === 'e' ? 'Расходы' : 'Доходы'}</small><div class="g" style="font-size:${big.length > 10 ? 15 : 20}px">${big}</div><small class="${type === 'e' ? 'pos' : 'mut'}">${type === 'e' ? '+' : '−'}${mv(other)}</small></div></div></button>`;
+  return `<div class="home"><div><div class="hero sm"><div class="r hd"><button class="tt" onclick="go('accs')"><span class="hl">Все счета</span><span class="g fit">${mv(totalAll())}</span></button>${headIcons()}</div>${monthNav()}</div>
+  <div class="cg sl">${donut}${cells}</div>
+  ${L.lastAcc ? '' : `<small class="mut" style="display:block;text-align:center;margin-top:14px">Нажмите на категорию, чтобы записать ${type === 'e' ? 'расход' : 'доход'}. Круг в центре переключает расходы и доходы.</small>`}
+  ${T.stmt}</div>
+  <div>${T.due}${T.debts}<div class="card deskb" style="padding:12px 18px"><div class="r"><b>Последние операции</b><button class="mut" onclick="go('ops')">все ${ic('chevron-right')}</button></div>${sortedTx().slice(0, 9).map(txRow).join('')}</div></div></div>${FAB}`;
+}
+// Header of «Категории» in «Неон» and «Стопка»: the sum of the month, income and savings beside it.
+function sumHead(type, sum) {
+  const o = savedIn(month), pc = o.s >= 0 && o.pc != null ? ' ' + pct(o.pc) : '', e = type === 'e';
+  return `<div class="r mh">${monthNav()}<button class="mut deskb" onclick="go('accs')">всего <b>${mv(totalAll())}</b></button><span class="phb">${headIcons()}</span></div>
+  <div class="shd sl"><button class="sb1" onclick="${flip}render()"><span class="mut">${e ? 'Расходы' : 'Доходы'}</span><span class="g fit xl">${mv(sum)}</span></button><div class="sts"><button onclick="${flip}render()"><span>${e ? 'Доходы' : 'Расходы'}</span><b>${mv(e ? o.i : o.e)}</b></button><button onclick="repType='s';repYear=false;go('rep')"><span>${o.s < 0 ? 'Разница' : 'Отложили' + pc}</span><b class="${o.s < 0 ? 'neg' : 'pos'}">${sgn(o.s)}</b></button></div></div>`;
+}
+// Categories without operations this month, to write into them with one tap.
+function otherCats(type, tot) {
+  const l = topCats(type === 'e' ? 'exp' : 'inc').filter(c => !tot.has(c.id)), n = 8; if (!l.length) return '';
+  const cut = l.length > n && !showAll ? l.slice(0, n - 1) : l; return `<div class="day">Записать в другую категорию</div><div class="cg oth">${cut.map(c => catCell(c, 0)).join('')}${l.length > n ? moreCell(l.length - cut.length) : ''}</div>`;
+}
+// What is inside a category: its biggest operations, everything, and a button to add one more.
+function inside(id, o, name, n) {
+  const T = o ? o.ids.map(i => S.tx.find(t => t.id === i)).sort((a, b) => val(b) - val(a)) : [], rest = T.slice(n), li = LISTS.push([name + ' · ' + whenOf(month), o ? o.ids : []]) - 1;
+  return `${T.slice(0, n).map(t => { const c = catMap.get(t.cat), sub1 = c && c.id !== id ? c.name : ''; return `<button class="r it" onclick="openTx('${t.id}')"><span class="cut"><b>${esc(t.note || sub1 || name)}</b><small>${[dl(t.d), t.note && sub1].filter(Boolean).map(esc).join(' · ')}</small></span><b>${mv(val(t))}</b></button>`; }).join('')}${rest.length ? `<button class="r it" onclick="showList(${li})"><b>Ещё ${rest.length} ${plural(rest.length, 'операция', 'операции', 'операций')}</b><b>${mv(rest.reduce((s, t) => s + val(t), 0))}</b></button>` : ''}`;
+}
+function homeNeon() {
+  const type = homeType(), G = repGroups(type, month), W = pageW(), desk = innerWidth >= 900, T = homeTail(), mx = G.rows[0]?.[1].v || 1;
+  const pills = G.rows.map(([id, o], k) => { const c = catMap.get(id), nm = c?.name || 'Без категории', op = open.has(id); return `<div class="np ${k ? '' : 'f'} ${op ? 'op' : ''}"><button class="r" aria-expanded="${op}" onclick="tog('${id}')"><i style="width:${Math.max(desk ? 11 : 12, o.v / mx * 100).toFixed(1)}%;--a:${Math.max(.12, .36 - k * .022).toFixed(3)}"></i><span class="cut">${ic(catIcon(c))} ${esc(nm)}</span><b>${mv(o.v)}</b></button>${op ? `<div class="ins">${inside(id, o, nm, 6)}<button class="btn" onclick="openTx(null,null,'${id}')">${ic('plus')} Записать в «${esc(nm)}»</button></div>` : ''}</div>`; }).join('');
+  return `<div class="hn">${sumHead(type, G.sum)}<div class="hng"><div><div class="sl">${climb(type, desk ? Math.max(420, W - 476) : W, desk ? 330 : 176)}</div><div class="deskb">${yearBars()}</div></div><div class="sl">${pills || '<p class="mut">За этот месяц записей ещё нет.</p>'}<button class="btn deskb" onclick="openTx(null,'${type}')">${ic('plus')} Записать ${type === 'e' ? 'расход' : 'доход'}</button></div></div>${otherCats(type, new Map(G.rows))}${T.stmt}${T.due}${T.debts}</div>${FAB}`;
+}
+// A category as a bright pass in a stack; the open one shows its year and its operations.
+function homeStack() {
+  const type = homeType(), G = repGroups(type, month), us = usual(type), y = month.slice(0, 4), grid = new Map(), T = homeTail(), cur = +month.slice(5) - 1;
+  for (const t of S.tx) if (!t.x && t.t === type && t.d.startsWith(y)) { const id = topOf(catMap.get(t.cat))?.id || t.cat; if (!grid.has(id)) grid.set(id, Array(12).fill(0)); grid.get(id)[+t.d.slice(5, 7) - 1] += val(t); }
+  const mini = id => { const g = grid.get(id) || Array(12).fill(0), mx = Math.max(1, ...g); return `<span class="mi">${g.map((v, k) => `<i class="${k === cur ? 'on' : ''}" title="${MONTHS[k]}: ${mv(v)}"><u style="height:${Math.max(4, v / mx * 100).toFixed(1)}%"></u>${MONTHS[k][0]}</i>`).join('')}</span>`; };
+  const pass = ([id, o]) => { const c = catMap.get(id), nm = c?.name || 'Без категории', u = us.of(id), k = timesOf(o.v, u); return `<button class="ps" style="--p:${passColor(c)}" onclick="go('home','${id}')"><span class="r"><span class="pn"><i>${ic(catIcon(c))}</i><b class="cut">${esc(nm)}</b></span>${k ? `<b class="pt deskb">${timesTag(k)}</b>` : ''}<b class="pa phb">${mv(o.v)}</b></span><span class="deskb"><span class="g fit">${mv(o.v)}</span><small>${u >= 1 ? 'обычно ' + mv(u) : '&nbsp;'}</small>${mini(id)}</span></button>`; };
+  if (sub && catMap.has(sub)) {
+    const c = catMap.get(sub), o = (G.rows.find(([id]) => id === sub) || [])[1], v = o?.v || 0, u = us.of(sub), k = timesOf(v, u);
+    return `<div class="hs1"><div class="r mh"><button class="bk0" onclick="back('home')">${ic('chevron-left')} <b>Все категории</b></button>${monthNav()}</div><div class="po"><div class="ps opn sl" style="--p:${passColor(c)}"><span class="r"><span class="pn"><i>${ic(catIcon(c))}</i><b class="cut">${esc(c.name)}</b></span>${k ? `<b class="pt">${timesTag(k)}</b>` : ''}</span><span class="g fit xl">${mv(v)}</span><b class="po1">${u >= 1 ? 'обычно ' + mv(u) + ' в месяц' : 'в этом месяце'}</b>${mini(sub)}<div class="cutl"></div>${inside(sub, o, c.name, 8) || '<p>В этом месяце операций нет.</p>'}<button class="btn" onclick="openTx(null,null,'${sub}')">${ic('plus')} Добавить в «${esc(c.name)}»</button></div>
+    <div class="stk">${G.rows.filter(([id]) => id !== sub).map(pass).join('')}</div></div></div>`;
+  }
+  return `<div class="hs1">${sumHead(type, G.sum)}<div class="stk sl">${G.rows.map(pass).join('') || '<p class="mut">За этот месяц записей ещё нет.</p>'}</div>${otherCats(type, new Map(G.rows))}${T.stmt}${T.due}${T.debts}</div>${FAB}`;
+}
+
+/* ---------- «Обзор» ---------- */
+function vRep() {
+  const pre = repYear ? month.slice(0, 4) : month, type = repType, when = whenOf(pre), t = (on, n, js) => `<button class="${on ? 'on' : ''}" aria-pressed="${on}" onclick="${js};render()">${n}</button>`;
+  const seg = `<span class="seg">${t(!repYear, 'Месяц', 'repYear=false')}${t(repYear, 'Год', 'repYear=true')}</span>`, what = `<div class="seg wide tys">${t(type === 'e', 'Расходы', "repType='e'")}${t(type === 'i', 'Доходы', "repType='i'")}${t(type === 's', 'По месяцам', "repType='s'")}</div>`;
+  let body = ''; if (type === 's') body = vSave(); else {
+    const { rows, sum } = repGroups(type, pre), g = type === 'e' ? repGroups('i', pre) : null, list = (label, ids) => LISTS.push([label + ' · ' + when, ids]) - 1;
+    body = `<div class="r lh"><b>${type === 'e' ? 'Расходы' : 'Доходы'}, ${when.toLowerCase()}</b><b>${mv(sum)}</b></div>${is('neon') && type === 'e' && !repYear ? '<small class="mut">белая метка: обычный месяц</small>' : ''}<div class="lines ${is('karty') ? 'card' : ''}">${catLines(type, pre) || '<p class="mut">За этот период данных нет.</p>'}</div>
+    ${g ? `<div class="card inc"><button class="r" onclick="repType='i';render()"><b>Доходы</b><b class="${g.sum ? 'pos' : 'mut'}">${g.sum ? '+' : ''}${mv(g.sum)} ${ic('chevron-right')}</b></button>${g.rows.map(([id, o]) => { const c = catMap.get(id), nm = c?.name || 'Без категории', p = g.sum ? o.v / g.sum * 100 : 0; return `<button class="r kid" onclick="showList(${list(nm, o.ids)})"><span class="cut">${ic(c ? catIcon(c) : 'dots')} ${esc(nm)}</span><span>${mv(o.v)} <small class="mut">${p < 1 ? '<1' : Math.round(p)}%</small></span></button>`; }).join('') || '<small class="mut" style="display:block;margin-top:6px">За этот период доходов ещё нет.</small>'}</div>` : ''}
+    <small class="mut" style="display:block;margin-top:10px">Нажмите на строку, чтобы увидеть операции. Суммы в других валютах пересчитаны по курсу на день записи.</small>`;
+  }
+  return `<div class="cols rev"><div>${is('karty') ? flowCard(pre, seg) : saveHero(pre, seg)}${yearBars()}</div><div>${what}<div class="sl">${body}</div><div class="card phb" style="padding:2px 18px;margin-top:12px">${setRow('users-group', 'Команда и выплаты', 'кому и сколько заплачено', "go('team')")}</div></div></div>`;
+}
+/* ---------- savings: income minus expenses, and their share of the income ---------- */
+function savedIn(pre) { const i = monthStats('i', pre).sum, e = monthStats('e', pre).sum; return { i, e, s: i - e, pc: i > 0 ? (i - e) / i * 100 : null }; }
+const sgn = v => (v < 0 ? '−' : '+') + mv(Math.abs(v)), pct = v => v == null || v < -100 ? '—' : (v < 0 ? '−' : '') + Math.abs(Math.round(v)) + '%';
+const running = pre => today().startsWith(pre); // this month or this year: not everything is written yet
+function vSave() {
+  const y = month.slice(0, 4), now = today().slice(0, 7), yr = savedIn(y);
+  const ms = Array.from({ length: 12 }, (_, k) => y + '-' + pad(k + 1)).filter(m => m <= now).map(m => [m, savedIn(m)]).filter(([, v]) => v.i || v.e), max = Math.max(1, ...ms.map(([, v]) => Math.abs(v.s)));
+  const rows = ms.reverse().map(([m, v]) => `<button class="tx" onclick="month='${m}';repYear=false;repType='e';render();$('#main').scrollTop=0"><div class="n">${monthName(m)}${running(m) ? '<span class="mut" style="font-weight:400"> · ещё идёт</span>' : ''}<small>доход ${mv(v.i)} · расход ${mv(v.e)}</small><div class="bar sb0"><i style="width:${Math.abs(v.s) / max * 100}%;background:var(${v.s < 0 ? '--neg' : '--pos'})"></i></div></div><div class="a ${v.s < 0 ? 'neg' : 'pos'}">${sgn(v.s)}<small>${pct(v.pc)}</small></div></button>`).join('');
+  return `<div class="card" style="padding:12px 18px;margin-top:12px"><div class="r" style="margin-bottom:2px"><b>По месяцам, ${y}</b><small class="mut">отложили · % от дохода</small></div>${rows || '<p class="mut">В этом году записей нет.</p>'}
+  ${ms.length > 1 ? `<div class="tx"><div class="n">Всего за ${y}<small>доход ${mv(yr.i)} · расход ${mv(yr.e)}</small></div><div class="a ${yr.s < 0 ? 'neg' : 'pos'}">${sgn(yr.s)}<small>${pct(yr.pc)}</small></div></div>` : ''}</div>
+  <small class="mut" style="display:block;margin-top:10px">Отложили = доходы минус расходы. Долги, обмен и переводы между своими счетами сюда не входят. Нажмите на месяц, чтобы увидеть его расходы.</small>`;
+}
+
 /* ---------- views ---------- */
 function vWelcome() {
   return `<div style="text-align:center;margin:60px auto 0;max-width:420px"><img src="icon.svg" width="84" height="84" alt="" style="border-radius:22px"><div class="h" style="margin:10px 0">T-Money</div><p class="mut">Загрузите файл с данными из 1Money или начните с нуля.</p>
@@ -238,56 +483,24 @@ function seed() {
   S.cats = [...['Продукты', 'Кафе', 'Транспорт', 'Дом', 'Дети', 'Здоровье', 'Другое'].map((n, i) => c(n, 'exp', i)), c('Доход', 'inc', 0)];
   save(); render();
 }
-// Main screen: every category as a circle around the month's donut. Tap a circle to enter an amount.
-let showAll = false;
-function monthStats(type, pre) {
-  const tot = new Map(); let sum = 0;
-  for (const t of S.tx) { if (t.x || t.t !== type || !t.d.startsWith(pre)) continue; const c = catMap.get(t.cat), p = c?.parent && catMap.has(c.parent) ? c.parent : t.cat, v = val(t); tot.set(p, (tot.get(p) || 0) + v); sum += v; }
-  return { tot, sum };
-}
-//@ line const catColor = c => c?.color
-function vHome() {
-  const bal = balances(), M = MAINC(), total = live(S.accounts).reduce((s, a) => s + conv(bal.get(a.id) || 0, a.cur, M), 0);
-  const type = repType === 'i' ? 'i' : 'e', { tot, sum } = monthStats(type, month), other = monthStats(type === 'e' ? 'i' : 'e', month).sum;
-  const since = iso(new Date(Date.now() - 200 * 864e5)), used = new Set();
-  for (const t of S.tx) if (!t.x && t.d >= since && t.cat) used.add(topOf(catMap.get(t.cat))?.id);
-  // 11 categories and «Ещё» fill the grid around the circle. What has spending this month is never hidden; then come the ones in use.
-  const ty = type === 'e' ? 'exp' : 'inc', tops = [...topCats(ty), ...allTops(ty).filter(c => c.h && tot.has(c.id))], N = 11, rank = c => tot.has(c.id) ? 0 : used.has(c.id) ? 1 : 2;
-  const pick = new Set(tops.slice().sort((a, b) => rank(a) - rank(b)).slice(0, Math.max(N, tops.filter(c => tot.has(c.id)).length)).map(c => c.id));
-  const shown = showAll || tops.length <= N + 1 ? tops : tops.filter(c => pick.has(c.id)), more = tops.length - shown.length;
-  const cell = c => { const v = tot.get(c.id) || 0, col = catColor(c); return `<button onclick="openTx(null,null,'${c.id}')"><div class="nm">${esc(c.name)}</div><div class="ci" style="${v ? 'background:' + col : dim(col)}">${ic(catIcon(c))}</div><small class="${v ? '' : 'mut'}">${v ? mv(v) : '0'}</small></button>`; };
-  const cells = shown.map(cell).join('') + (more > 0 || showAll && tops.length > N + 1 ? `<button onclick="showAll=!showAll;render()"><div class="nm">${showAll ? 'Свернуть' : 'Ещё ' + more}</div><div class="ci">${ic(showAll ? 'chevron-up' : 'chevron-down')}</div><small>&nbsp;</small></button>` : '');
-  const big = mv(sum), donut = `<button class="dn ${shown.length < 8 ? 'top' : ''}" onclick="repType=repType==='i'?'e':'i';render()" aria-label="Показать ${type === 'e' ? 'доходы' : 'расходы'}">${ring([...tot], sum, 3.6)}<div><div><small class="mut">${type === 'e' ? 'Расходы' : 'Доходы'}</small><div style="font-size:${big.length > 10 ? 14 : 18}px;font-weight:700">${big}</div><small class="${type === 'e' ? 'pos' : 'mut'}">${type === 'e' ? '+' : '−'}${mv(other)}</small></div></div></button>`;
-  const soon = iso(new Date(Date.now() + 3 * 864e5)), due = live(S.rec).filter(r => r.active && r.next <= soon).sort((a, b) => a.next < b.next ? -1 : 1);
-  const qn = IMPS.reduce((s, p) => s + impCount(p), 0), ds = debtSummary(), st = syncState();
-  return `<div class="home"><div><div class="r hd"><button class="ib" onclick="go('more')" aria-label="Настройки">${ic('user-circle')}</button><button onclick="go('accs')" style="text-align:center"><small class="mut">Все счета</small><div style="font-size:21px;font-weight:700">${mv(total)}</div></button><button class="ib cl ${st[2]}" onclick="tapCloud()" aria-label="${st[3]}">${ic(st[0])}<small>${st[1]}</small></button></div>
-  ${monthNav()}
-  <div class="cg">${donut}${cells}</div>
-  ${L.lastAcc ? '' : `<small class="mut" style="display:block;text-align:center;margin-top:14px">Нажмите на категорию, чтобы записать ${type === 'e' ? 'расход' : 'доход'}. Круг в центре переключает расходы и доходы.</small>`}
-  <button class="pill st ${qn ? 'q' : ''}" onclick="${IMPS.length ? "go('imp')" : 'pickStmt()'}">${ic('building-bank')} ${!IMPS.length ? 'Загрузить выписку' : qn ? `Выписка: ${qn} ${plural(qn, 'вопрос', 'вопроса', 'вопросов')}` : 'Выписка: проверить и добавить'}</button></div>
-  <div>${due.length ? `<div class="card" style="padding:10px 14px;margin-bottom:10px"><div class="r"><b>${ic('bell')} Скоро спишется</b><button class="mut" onclick="go('subs')">все ${ic('chevron-right')}</button></div>${due.map(recRow).join('')}</div>` : ''}
-  ${ds ? `<button class="card ln" onclick="go('debts')"><b>${ic('heart-handshake')} Долги</b><small class="mut" style="display:block">${esc(ds)}</small></button>` : ''}
-  <div class="card deskb" style="padding:10px 14px"><div class="r"><b>Последние операции</b><button class="mut" onclick="go('ops')">все ${ic('chevron-right')}</button></div>${sortedTx().slice(0, 9).map(txRow).join('')}</div></div></div>
-  <button class="fab plus" onclick="openTx()" aria-label="Добавить">${ic('plus')}</button>`;
-}
 // Donut: one arc per category in the colour of its circle, with gaps. Slices too thin to see are joined into one grey arc.
 function ring(list, sum, w) {
   const big = [], small = []; for (const [id, v] of list.sort((a, b) => b[1] - a[1])) (sum && v / sum >= .015 ? big : small).push([id, v]);
-  const rest = small.reduce((s, [, v]) => s + v, 0), arcs = [...big.map(([id, v]) => [catColor(catMap.get(id)), v, catMap.get(id)?.name || 'Без категории']), ...(rest > 0 ? [['#55555d', rest, 'Остальное']] : [])]; let off = 0;
-  return `<svg viewBox="0 0 42 42"><circle cx="21" cy="21" r="15.9" fill="none" stroke="#1c1c20" stroke-width="${w}"/>${arcs.map(([col, v, n]) => { const p = v / sum * 100, g = arcs.length > 1 ? .9 : 0, s = `<circle cx="21" cy="21" r="15.9" fill="none" stroke="${col}" stroke-width="${w}" stroke-dasharray="${Math.max(.4, p - g).toFixed(2)} ${(100 - Math.max(.4, p - g)).toFixed(2)}" stroke-dashoffset="${(-off).toFixed(2)}"><title>${esc(n)}: ${mv(v)}</title></circle>`; off += p; return s; }).join('')}</svg>`;
+  const rest = small.reduce((s, [, v]) => s + v, 0), arcs = [...big.map(([id, v]) => [is('stopka') ? passColor(catMap.get(id)) : catColor(catMap.get(id)), v, catMap.get(id)?.name || 'Без категории']), ...(rest > 0 ? [['var(--trk2)', rest, 'Остальное']] : [])]; let off = 0;
+  return `<svg viewBox="0 0 42 42"><circle cx="21" cy="21" r="15.9" fill="none" style="stroke:var(--card)" stroke-width="${w}"/>${arcs.map(([col, v, n]) => { const p = v / sum * 100, g = arcs.length > 1 ? .9 : 0, s = `<circle cx="21" cy="21" r="15.9" fill="none" style="stroke:${col}" stroke-width="${w}" stroke-dasharray="${Math.max(.4, p - g).toFixed(2)} ${(100 - Math.max(.4, p - g)).toFixed(2)}" stroke-dashoffset="${(-off).toFixed(2)}"><title>${esc(n)}: ${mv(v)}</title></circle>`; off += p; return s; }).join('')}</svg>`;
 }
 function recRow(r) { const a = accMap.get(r.acc); return `<button class="tx" onclick="editRec('${r.id}')">${catBox(catMap.get(r.cat))}<div class="n">${esc(r.name)}<small>${dl(r.next)} · ${esc(a?.name)}${r.active ? '' : ' · пауза'}</small></div><div class="a">${money(r.amt, a?.cur)}</div></button>`; }
 function vOps() {
   const accs = shownAccs(), q = search.trim().toLowerCase();
   let list = sortedTx().filter(t => (!fil || fil.ids.has(t.id)) && (!fAcc || t.acc === fAcc || t.to === fAcc));
   if (q) list = list.filter(t => (t.note || '').toLowerCase().includes(q) || (t.who || '').toLowerCase().includes(q) || catName(t.cat).toLowerCase().includes(q)); else if (!fil) list = list.filter(t => t.d.startsWith(month));
-  const all = list.length, sum = list.reduce((s, t) => s + (t.t === 'e' ? val(t) : 0), 0); list = list.slice(0, 300);
+  const all = list.length, sum = list.reduce((s, t) => s + (t.t === 'e' ? val(t) : 0), 0), inc = list.reduce((s, t) => s + (t.t === 'i' ? val(t) : 0), 0); list = list.slice(0, 300);
   let html = '', day = '';
   for (const t of list) { if (t.d !== day) { day = t.d; html += `<div class="day">${dl(day)}</div>`; } html += txRow(t); }
-  return `<div class="nrw"><div class="h">Операции</div><div class="sb">${ic('search')}<input class="search" placeholder="Поиск по заметкам и категориям" value="${att(search)}" oninput="search=this.value;clearTimeout(window._s);window._s=setTimeout(()=>{render();const e=document.querySelector('.search');e.focus();e.setSelectionRange(e.value.length,e.value.length)},350)">${search ? `<button class="ib" onclick="search='';render()" aria-label="Очистить">${ic('x')}</button>` : ''}</div>
+  return `<div class="nrw"><div class="hero sm"><div class="r"><span class="h">Операции</span>${q || fil ? '' : monthNav()}</div><div class="r io"><span>Расходы <b>${mv(sum)}</b></span><span>Доходы <b>${mv(inc)}</b></span></div></div><div class="sb">${ic('search')}<input class="search" placeholder="Поиск по заметкам и категориям" value="${att(search)}" oninput="search=this.value;clearTimeout(window._s);window._s=setTimeout(()=>{render();const e=document.querySelector('.search');e.focus();e.setSelectionRange(e.value.length,e.value.length)},350)">${search ? `<button class="ib" onclick="search='';render()" aria-label="Очистить">${ic('x')}</button>` : ''}</div>
   <div class="chips" style="margin-bottom:12px"><button class="pill ${fAcc ? '' : 'on'}" onclick="fAcc='';render()">Все счета</button>${accs.map(a => `<button class="pill ${fAcc === a.id ? 'on' : ''}" onclick="fAcc='${a.id}';render()">${esc(a.name)}</button>`).join('')}</div>
-  ${fil ? `<button class="pill on" style="margin-bottom:8px" onclick="fil=null;render()">${esc(fil.label)} ${ic('x')}</button>` : q ? '' : monthNav()}
-  ${q || fil ? `<small class="mut" style="display:block">Найдено: ${all}${sum ? ' · расходы ' + mv(sum) : ''}${all > 300 ? ' · показаны последние 300' : ''}</small>` : ''}${html || '<p class="mut" style="margin-top:20px">Операций нет.</p>'}</div>
+  ${fil ? `<button class="pill on" style="margin-bottom:8px" onclick="fil=null;render()">${esc(fil.label)} ${ic('x')}</button>` : ''}
+  ${q || fil ? `<small class="mut" style="display:block">Найдено: ${all}${all > 300 ? ' · показаны последние 300' : ''}</small>` : ''}<div class="lines ${is('les') ? '' : 'pl'} sl">${html || '<p class="mut" style="margin-top:20px">Операций нет.</p>'}</div></div>
   <button class="fab plus" onclick="openTx()" aria-label="Добавить">${ic('plus')}</button>`;
 }
 // «Обзор»: spending, income and savings are always on the screen together; a tap on a figure opens its details.
@@ -301,54 +514,13 @@ function repGroups(type, pre) {
   }
   return { rows: [...tot].sort((a, b) => b[1].v - a[1].v), sum };
 }
-function repTiles(pre) {
-  const o = savedIn(pre), tile = (k, label, v, cls) => `<button class="tl ${repType === k ? 'on' : ''}" aria-pressed="${repType === k}" onclick="repType='${k}';render()"><small>${label}</small><b class="${cls}${v.length > 11 ? ' s' : ''}">${v}</b></button>`;
-  return `<div class="tls">${tile('e', 'Расходы', mv(o.e), '')}${tile('i', 'Доходы', mv(o.i), o.i ? 'pos' : '')}${tile('s', 'Отложили' + (o.pc != null && o.s >= 0 ? ' ' + pct(o.pc) : ''), sgn(o.s), o.s < 0 ? 'neg' : 'pos')}</div>`;
-}
-function vRep() {
-  const pre = repYear ? month.slice(0, 4) : month, type = repType, when = repYear ? pre : MONTHS[+month.slice(5) - 1] + ' ' + month.slice(0, 4);
-  const head = `<div class="r" style="margin-bottom:10px"><span class="h">Обзор</span><span class="chips"><button class="pill ${repYear ? 'on' : ''}" onclick="repYear=!repYear;render()">За год</button><button class="pill" onclick="go('team')">${ic('users-group')} Команда</button></span></div>${monthNav()}${repTiles(pre)}`;
-  if (type === 's') return head + vSave(pre, when);
-  const { rows, sum } = repGroups(type, pre), list = (label, ids) => LISTS.push([label + ' · ' + when, ids]) - 1, big = mv(sum), share = (v, all) => { const pc = all ? v / all * 100 : 0; return (pc < 1 ? '<1' : Math.round(pc)) + '%'; };
-  let inc = ''; if (type === 'e') { const g = repGroups('i', pre); inc = `<div class="card inc"><button class="r" style="width:100%" onclick="repType='i';render()"><b>Доходы</b><b class="${g.sum ? 'pos' : 'mut'}">${g.sum ? '+' : ''}${mv(g.sum)} ${ic('chevron-right')}</b></button>${g.rows.map(([id, o]) => { const c = catMap.get(id), name = c?.name || 'Без категории'; return `<button class="r kid" onclick="showList(${list(name, o.ids)})"><span class="cut">${ic(c ? catIcon(c) : 'dots')} ${esc(name)}</span><span>${mv(o.v)} <small class="mut">${share(o.v, g.sum)}</small></span></button>`; }).join('') || '<small class="mut" style="display:block;margin-top:6px">За этот период доходов ещё нет.</small>'}</div>`; }
-  return head + `<div class="cols rev"><div><div class="donut">${ring(rows.map(([id, o]) => [id, o.v]), sum, 5)}<div><div><small class="mut">${type === 'e' ? 'Расходы' : 'Доходы'}</small><div style="font-size:${big.length > 10 ? 17 : 20}px;font-weight:700">${big}</div></div></div></div>${inc}</div>
-  <div class="card" style="padding:4px 14px">${rows.map(([id, o]) => { const c = catMap.get(id), pc = sum ? o.v / sum * 100 : 0, op = open.has(id), many = o.kids.size > 0, name = c?.name || 'Без категории';
-    return `<div class="rp"><button class="tx" onclick="${many ? `open.has('${id}')?open.delete('${id}'):open.add('${id}');render()` : `showList(${list(name, o.ids)})`}">${catBox(c)}<div class="n">${esc(name)}<div class="bar"><i style="width:${pc}%;background:${catColor(c)}"></i></div></div><div class="a">${mv(o.v)}<small>${share(o.v, sum)}</small></div><span class="mut">${ic(many ? op ? 'chevron-up' : 'chevron-down' : 'chevron-right')}</span></button>
-    ${op && many ? [...o.kids].sort((a, b) => b[1].v - a[1].v).map(([k, x]) => `<button class="r kid" onclick="showList(${list(catName(k), x.ids)})"><span>${ic(catIcon(catMap.get(k)))} ${esc(catMap.get(k)?.name)}</span><span>${mv(x.v)}</span></button>`).join('') + `<button class="r kid mut" onclick="showList(${list(name, o.ids)})"><span>Все операции: ${o.ids.length}</span><span>${ic('chevron-right')}</span></button>` : ''}</div>`; }).join('') || '<p class="mut">За этот период данных нет.</p>'}</div></div>
-  <small class="mut" style="display:block;margin-top:10px">Нажмите на строку, чтобы увидеть операции. Суммы в других валютах пересчитаны по курсу на день записи.</small>`;
-}
-/* ---------- savings: income minus expenses, and their share of the income ---------- */
-function savedIn(pre) { const i = monthStats('i', pre).sum, e = monthStats('e', pre).sum; return { i, e, s: i - e, pc: i > 0 ? (i - e) / i * 100 : null }; }
-const sgn = v => (v < 0 ? '−' : '+') + mv(Math.abs(v)), pct = v => v == null || v < -100 ? '—' : (v < 0 ? '−' : '') + Math.abs(Math.round(v)) + '%';
-const running = pre => today().startsWith(pre); // this month or this year: not everything is written yet
-const savedWord = (o, pre) => o.s < 0 && pre.length === 7 && running(pre) ? 'месяц ещё не закончился' : o.pc == null ? 'дохода не было' : o.s < 0 ? 'потрачено больше, чем заработано' : pct(o.pc) + ' от дохода';
-function vSave(pre, when) {
-  const y = month.slice(0, 4), now = today().slice(0, 7), o = savedIn(pre), yr = savedIn(y);
-  const ms = Array.from({ length: 12 }, (_, k) => y + '-' + pad(k + 1)).filter(m => m <= now).map(m => [m, savedIn(m)]).filter(([, v]) => v.i || v.e), max = Math.max(1, ...ms.map(([, v]) => Math.abs(v.s)));
-  const rows = ms.reverse().map(([m, v]) => `<button class="tx" onclick="month='${m}';repYear=false;repType='e';render();$('#main').scrollTop=0"><div class="n">${MONTHS[+m.slice(5) - 1]}${running(m) ? '<span class="mut" style="font-weight:400"> · ещё идёт</span>' : ''}<small>доход ${mv(v.i)} · расход ${mv(v.e)}</small><div class="bar"><i style="width:${Math.abs(v.s) / max * 100}%;background:var(${v.s < 0 ? '--neg' : '--pos'})"></i></div></div><div class="a ${v.s < 0 ? 'neg' : 'pos'}">${sgn(v.s)}<small>${pct(v.pc)}</small></div><span class="mut">${ic('chevron-right')}</span></button>`).join('');
-  return `<div class="card" style="text-align:center;padding:16px 14px;margin-bottom:10px"><small class="mut">Отложили · ${when}</small><div class="big ${o.s < 0 ? 'neg' : 'pos'}" style="font-size:32px">${sgn(o.s)}</div><div style="margin-top:2px">${savedWord(o, pre)}</div><small class="mut" style="display:block;margin-top:8px">доход ${mv(o.i)} − расход ${mv(o.e)}</small></div>
-  <div class="card" style="padding:10px 14px"><div class="r" style="margin-bottom:2px"><b>По месяцам, ${y}</b><small class="mut">отложили · % от дохода</small></div>${rows || '<p class="mut">В этом году записей нет.</p>'}
-  ${ms.length > 1 ? `<div class="tx"><div class="n">Всего за ${y}<small>доход ${mv(yr.i)} · расход ${mv(yr.e)}</small></div><div class="a ${yr.s < 0 ? 'neg' : 'pos'}">${sgn(yr.s)}<small>${pct(yr.pc)}</small></div><span class="mut" style="visibility:hidden">${ic('chevron-right')}</span></div>` : ''}</div>
-  <small class="mut" style="display:block;margin-top:10px">Отложили = доходы минус расходы. Долги, обмен и переводы между своими счетами сюда не входят. Нажмите на месяц, чтобы увидеть его расходы.</small>`;
-}
 function vSubs() {
   const list = live(S.rec).sort((a, b) => (b.active - a.active) || (a.next < b.next ? -1 : 1)), per = {}, M = MAINC();
   for (const r of list) if (r.active) { const c = accMap.get(r.acc)?.cur || '?', f = r.every === 'week' ? 52 / 12 : r.every === 'year' ? 1 / 12 : r.every === 'half' ? 1 / 6 : 1; per[c] = (per[c] || 0) + r.amt * f; }
   const e = Object.entries(per), tot = e.reduce((s, [c, v]) => s + conv(v, c, M), 0), n = list.filter(r => r.active).length;
-  return `<div class="nrw"><div class="r">${innerWidth < 900 ? bk('more') : ''}<span class="h">Подписки</span><button class="pill" onclick="editRec()">${ic('plus')} Новая</button></div>
-  <div class="card" style="margin:12px 0"><small class="mut">В месяц</small><div style="font-size:26px;font-weight:700">${e.length > 1 || e[0] && e[0][0] !== M ? '≈ ' : ''}${mv(tot)}</div><small class="mut">${n} ${plural(n, 'активная', 'активные', 'активных')}${e.length > 1 ? ' · ' + e.map(([c, v]) => money(v, c)).join(' + ') : ''}</small></div>
-  <div class="card" style="padding:4px 14px">${list.map(recRow).join('') || '<p class="mut">Подписок нет.</p>'}</div></div>`;
-}
-function vAccs() {
-  const bal = balances(), accs = shownAccs(), hid = live(S.accounts).filter(a => !accs.includes(a)).sort(byOrder), M = MAINC(), total = live(S.accounts).reduce((s, a) => s + conv(bal.get(a.id), a.cur, M), 0), R = realInfo();
-  const card = (a, i) => { const b = bal.get(a.id), f = a.dep && depForecast(a);
-    return `<button class="card ${i ? '' : 'grad'}" onclick="editAcc('${a.id}')"><div class="r"><b>${ic(a.dep ? 'building-bank' : CRYPTO[a.cur] ? 'currency-bitcoin' : 'wallet')} ${esc(a.name)}</b><small>${a.cur}${CRYPTO[a.cur] ? ' · крипто' : ''}</small></div><div style="font-size:24px;font-weight:700;margin-top:8px">${money(b, a.cur)}</div>${a.cur !== M ? `<small style="opacity:.75">≈ ${mv(conv(b, a.cur, M))}</small>` : '<small>&nbsp;</small>'}
-    ${f ? `<div class="dep"><div><small>${num(a.dep.pct)} % в год, до</small>${a.dep.to.split('-').reverse().join('.')}</div><div><small>за ${MONTHS[+f.next.d.slice(5, 7) - 1].toLowerCase()} </small>+${money(Math.round(f.next.v), a.cur)}</div><div><small>в конце будет</small>${money(Math.round(f.end), a.cur)}</div></div>` : ''}</button>`; };
-  return `<div class="r"><span class="h">Счета</span><button class="pill" onclick="editAcc()">${ic('plus')} Счёт</button></div>
-  <div style="margin:12px 0"><small class="mut">Всего</small><div class="big" style="font-size:30px">${mv(total)}</div></div>
-  <div class="ac">${accs.map(card).join('')}</div>
-  <div class="card" style="padding:2px 14px;margin-top:14px">${setRow('receipt', 'Сверка', R ? R.text : 'сколько денег на самом деле и сколько по учёту', "go('real')", R && !R.ok ? `<b class="${R.diff > 0 ? 'neg' : 'pos'}">${R.diff > 0 ? '−' : '+'}${mv(Math.abs(R.diff))}</b>` : '')}</div>
-  ${hid.length ? `<div class="card" style="padding:2px 14px;margin-top:10px">${hidHead(hid.length)}${hidOpen ? hid.map(a => hidRow(box('wallet'), a.name, `unhide('accounts','${a.id}')`)).join('') : ''}</div>` : ''}`;
+  return `<div class="nrw"><div class="hero"><div class="r">${innerWidth < 900 ? bk('more') : ''}<span class="h">Подписки</span><button class="pill" onclick="editRec()">${ic('plus')} Новая</button></div>
+  <div class="hl" style="margin-top:10px">В месяц</div><div class="g fit xl">${mv(tot)}</div><div class="hs">${n} ${plural(n, 'активная', 'активные', 'активных')}${e.length > 1 ? ' · ' + e.map(([c, v]) => money(r2(v), c)).join(' + ') : ''}</div></div>
+  <div class="card" style="padding:4px 18px">${list.map(recRow).join('') || '<p class="mut">Подписок нет.</p>'}</div></div>`;
 }
 /* ---------- deposits ---------- */
 // Interest: every day's balance × percent / 365, added to the deposit on the last day of the month and on the closing day.
@@ -376,11 +548,11 @@ function realInfo() {
 }
 function vReal() {
   const l = S.settings.real?.list || [], R = realInfo();
-  return `<div class="nrw"><div class="r">${bk('accs')}<b>Сверка</b><button class="ib" onclick="editReal()" aria-label="Добавить место">${ic('plus')}</button></div>
-  ${R ? `<div style="text-align:center;margin:18px 0"><small class="mut">Расхождение</small><div class="big ${R.ok ? 'pos' : R.diff > 0 ? 'neg' : 'pos'}" style="font-size:32px">${R.ok ? 'Сходится' : (R.diff > 0 ? '−' : '+') + mv(Math.abs(R.diff))}</div>${R.ok ? '' : `<small class="mut">${R.diff > 0 ? 'Денег меньше, чем по учёту: какие-то расходы не записаны.' : 'Денег больше, чем по учёту: какой-то доход не записан или расход записан дважды.'}</small>`}</div>
-  <div class="two" style="margin-bottom:12px"><div class="card"><small class="mut">На самом деле</small><div style="font-size:20px;font-weight:700">${mv(R.real)}</div></div><div class="card"><small class="mut">По учёту</small><div style="font-size:20px;font-weight:700">${mv(R.app)}</div></div></div>
+  return `<div class="nrw"><div class="hero"><div class="r">${bk('accs')}<b>Сверка</b><button class="ib" onclick="editReal()" aria-label="Добавить место">${ic('plus')}</button></div>${R ? '' : '</div>'}
+  ${R ? `<div style="text-align:center;margin:8px 0 0"><span class="hl">Расхождение</span><div class="g fit xl ${R.ok ? 'pos' : R.diff > 0 ? 'neg' : 'pos'}">${R.ok ? 'Сходится' : (R.diff > 0 ? '−' : '+') + mv(Math.abs(R.diff))}</div>${R.ok ? '' : `<small class="mut">${R.diff > 0 ? 'Денег меньше, чем по учёту: какие-то расходы не записаны.' : 'Денег больше, чем по учёту: какой-то доход не записан или расход записан дважды.'}</small>`}</div></div>
+  <div class="two" style="margin-bottom:12px"><div class="card"><small class="mut">На самом деле</small><div class="g fit" style="font-size:22px">${mv(R.real)}</div></div><div class="card"><small class="mut">По учёту</small><div class="g fit" style="font-size:22px">${mv(R.app)}</div></div></div>
   ${R.ok ? '' : `<button class="btn" style="margin:0 0 14px" onclick="realFix()">Записать разницу</button>`}` : '<p class="mut" style="margin:14px 0">Добавьте банки и наличные с остатками. Приложение сравнит их с учётом и покажет разницу.</p>'}
-  <div class="card" style="padding:4px 14px">${l.map((x, i) => `<button class="set" onclick="editReal(${i})">${box(/налич/i.test(x.n) ? 'cash' : 'building-bank')}<div class="n">${esc(x.n)}<small>${dl(x.d)}${x.a ? ' · обновится из выписки' : ''}</small></div><div class="a">${money(x.v, x.c)}</div></button>`).join('')}</div>
+  <div class="card" style="padding:4px 18px">${l.map((x, i) => `<button class="set" onclick="editReal(${i})">${box(/налич/i.test(x.n) ? 'cash' : 'building-bank')}<div class="n">${esc(x.n)}<small>${dl(x.d)}${x.a ? ' · обновится из выписки' : ''}</small></div><div class="a">${money(x.v, x.c)}</div></button>`).join('')}</div>
   <small class="mut" style="display:block;margin-top:10px">Нажмите на строку, чтобы вписать новый остаток. Банки обновляются сами, когда вы загружаете выписку. Вклад сюда не входит.</small></div>`;
 }
 function editReal(i) {
@@ -439,47 +611,46 @@ function vTeam() {
   }
   const end = n => n === SVC ? 1 : n === 'Без имени' ? 2 : 0; // people first
   const blocks = [...G].sort((a, b) => b[1].v - a[1].v).map(([id, g]) => { const c = catMap.get(id);
-    return `<div class="card" style="padding:10px 14px;margin-bottom:10px"><div class="r" style="margin-bottom:4px"><b>${ic(catIcon(c))} ${esc(c.name)}</b><b>${mv(g.v)}</b></div>${[...g.p].sort((a, b) => end(a[0]) - end(b[0]) || b[1].v - a[1].v).map(([name, p]) => { const pc = g.v ? Math.round(p.v / g.v * 100) : 0, n = p.ids.length, i = LISTS.push([name + ' · ' + when, p.ids]) - 1;
-      return `<button class="tx" onclick="showList(${i})">${box(name === SVC ? 'apps' : 'user')}<div class="n">${esc(name)}<small>${n} ${plural(n, 'выплата', 'выплаты', 'выплат')} · последняя ${dm(p.last)}</small>${p.vid ? `<small>${p.vid} видео, ${mv(p.vv / p.vid)} за видео</small>` : ''}<div class="bar"><i style="width:${pc}%;background:${catColor(c)}"></i></div></div><div class="a">${mv(p.v)}<small>${pc}%</small></div></button>`; }).join('')}</div>`; }).join('');
-  return `<div class="nrw"><div class="r" style="margin-bottom:10px">${bk('rep')}<b>Команда и выплаты</b><span class="ib"></span></div>${monthNav()}
-  <div class="chips" style="justify-content:center;margin:12px 0"><button class="pill ${teamYear ? '' : 'on'}" onclick="teamYear=false;render()">За месяц</button><button class="pill ${teamYear ? 'on' : ''}" onclick="teamYear=true;render()">За год</button></div>
-  <div style="text-align:center;margin-bottom:14px"><small class="mut">Всего выплачено</small><div class="big" style="font-size:30px">${mv(sum)}</div></div>
+    return `<div class="card" style="padding:12px 18px;margin-bottom:10px"><div class="r" style="margin-bottom:4px"><b>${ic(catIcon(c))} ${esc(c.name)}</b><b>${mv(g.v)}</b></div>${[...g.p].sort((a, b) => end(a[0]) - end(b[0]) || b[1].v - a[1].v).map(([name, p]) => { const pc = g.v ? Math.round(p.v / g.v * 100) : 0, n = p.ids.length, i = LISTS.push([name + ' · ' + when, p.ids]) - 1;
+      return `<button class="tx" onclick="showList(${i})">${box(name === SVC ? 'apps' : 'user')}<div class="n">${esc(name)}<small>${n} ${plural(n, 'выплата', 'выплаты', 'выплат')} · последняя ${dm(p.last)}</small>${p.vid ? `<small>${p.vid} видео, ${mv(p.vv / p.vid)} за видео</small>` : ''}<div class="bar" style="--w:${pc}%;--v:${pc}%;${catVars(c)}"><i></i></div></div><div class="a">${mv(p.v)}<small>${pc || `<1`}%</small></div></button>`; }).join('')}</div>`; }).join('');
+  return `<div class="nrw"><div class="hero"><div class="r"><span class="phb">${bk('rep')}</span><b class="h">Команда</b><span class="ib phb"></span></div><div class="r" style="margin-top:8px"><span class="seg"><button class="${teamYear ? '' : 'on'}" onclick="teamYear=false;render()">Месяц</button><button class="${teamYear ? 'on' : ''}" onclick="teamYear=true;render()">Год</button></span>${monthNav()}</div>
+  <div class="hl" style="margin-top:12px">Всего выплачено</div><div class="g fit xl">${mv(sum)}</div></div>
   ${blocks || '<p class="mut" style="text-align:center">За этот период выплат нет.</p>'}
   <small class="mut" style="display:block;margin:14px 0 8px">Какие категории считать командой:</small>
   <div class="chips">${tops.map(c => `<button class="pill ${ids.includes(c.id) ? 'on' : ''}" onclick="teamToggle('${c.id}')">${esc(c.name)}</button>`).join('')}</div>
-  <div class="card" style="margin-top:14px"><b>Как приложение узнаёт человека</b><small class="mut" style="display:block;margin:6px 0 10px">По подкатегории, а если её нет — по имени в заметке. Если кто-то попал в «Без имени», добавьте его имя. Напишите в заметке «3 видео Иван», и посчитается цена одного видео.</small><button class="pill" style="background:#2a2a2f" onclick="addPerson()">${ic('plus')} Добавить имя</button></div></div>`;
+  <div class="card" style="margin-top:14px"><b>Как приложение узнаёт человека</b><small class="mut" style="display:block;margin:6px 0 10px">По подкатегории, а если её нет — по имени в заметке. Если кто-то попал в «Без имени», добавьте его имя. Напишите в заметке «3 видео Иван», и посчитается цена одного видео.</small><button class="pill" onclick="addPerson()">${ic('plus')} Добавить имя</button></div></div>`;
 }
 function setRow(icn, n, s, fn, right) { return `<button class="set" onclick="${fn}">${box(icn)}<div class="n">${n}<small>${s}</small></div><span class="mut">${right || ic('chevron-right')}</span></button>`; }
 function vMore() {
-  const on = '<span class="pos">вкл</span>', rates = S.ratesAt ? 'обновлены ' + when(S.ratesAt) : 'курсы примерные — нет связи', sec = (h, rows) => `<div class="day">${h}</div><div class="card" style="padding:2px 14px;margin-bottom:6px">${rows.join('')}</div>`;
+  const on = '<span class="pos">вкл</span>', rates = S.ratesAt ? 'обновлены ' + when(S.ratesAt) : 'курсы примерные — нет связи', sec = (h, rows) => `<div class="day">${h}</div><div class="card" style="padding:2px 18px;margin-bottom:6px">${rows.join('')}</div>`;
   return `<div class="r">${innerWidth < 900 ? bk('home') : ''}<span class="h">Ещё</span><span class="ib"></span></div><div class="cols" style="margin-top:6px"><div>
   ${sec('Разделы', [setRow('users-group', 'Команда и выплаты', 'кому и сколько заплачено', "go('team')"), setRow('repeat', 'Подписки', live(S.rec).filter(r => r.active).length + ' активных', "go('subs')"), setRow('category', 'Категории', 'названия, значки, цвета, подкатегории', "go('cats')")])}
   ${sec('Данные', [setRow(syncState()[0], 'Google Drive', syncState()[3], "go('sync')"), setRow('building-bank', 'Выписка банка', IMPS.length ? 'есть неразобранная' : 'MBank, Demir, KICB, Payoneer, Wise', IMPS.length ? "go('imp')" : 'pickStmt()'), setRow('device-floppy', 'Сохранить резервную копию', 'файл со всеми данными', 'exportFile()'), setRow('file-import', 'Загрузить файл с данными', '1Money или резервная копия', 'pickFile()')])}</div><div>
-  ${sec('Настройки', [setRow('coins', 'Главная валюта', 'в ней показаны все итоги', 'cycleMain()', '<b style="color:#fff">' + MAINC() + '</b>'), setRow('cash', 'Валюты и курсы', rates, "go('curs')"), setRow('id', 'Мои имена в выписках', (S.settings.own || []).length ? 'переводы от этих имён — это я себе' : 'не заданы', 'editOwn()'), setRow('coins', 'Мелкие переводы', S.settings.small ? 'до ' + money(S.settings.small.max, BASE) + ' записываются без вопроса' : 'спрашивать о каждом', 'editSmall()'), setRow('bell', 'Напоминать о подписках', 'за день, когда открываете приложение', 'toggleRemind()', L.remind ? on : 'выкл'), setRow('lock', 'Защита', L.pin ? 'код включён' : 'выключена', "go('sec')")])}</div></div>`;
+  ${sec('Настройки', [setRow('palette', 'Оформление', STYLES[styleNow()][0] + ', ' + (themeOf(styleNow()) === 'dark' ? 'тёмная' : 'светлая') + ' версия', "go('look')"), setRow('coins', 'Главная валюта', 'в ней показаны все итоги', 'cycleMain()', '<b class="fgc">' + MAINC() + '</b>'), setRow('cash', 'Валюты и курсы', rates, "go('curs')"), setRow('id', 'Мои имена в выписках', (S.settings.own || []).length ? 'переводы от этих имён — это я себе' : 'не заданы', 'editOwn()'), setRow('coins', 'Мелкие переводы', S.settings.small ? 'до ' + money(S.settings.small.max, BASE) + ' записываются без вопроса' : 'спрашивать о каждом', 'editSmall()'), setRow('bell', 'Напоминать о подписках', 'за день, когда открываете приложение', 'toggleRemind()', L.remind ? on : 'выкл'), setRow('lock', 'Защита', L.pin ? 'код включён' : 'выключена', "go('sec')")])}</div></div>`;
 }
 function vCats() {
   const type = sub || 'exp';
   return `<div class="nrw"><div class="r">${bk('more')}<b>Категории</b><button class="ib" onclick="editCat(null,'${type}')" aria-label="Новая категория">${ic('plus')}</button></div>
   <div class="chips" style="justify-content:center;margin:12px 0"><button class="pill ${type === 'exp' ? 'on' : ''}" onclick="sub='exp';render()">Расходы</button><button class="pill ${type === 'inc' ? 'on' : ''}" onclick="sub='inc';render()">Доходы</button></div>
-  <div class="card" style="padding:4px 14px">${topCats(type).map(p => `<button class="set" onclick="go('cat','${p.id}')">${catBox(p)}<div class="n">${esc(p.name)}<small class="cut">${kidCats(p.id).map(c => esc(c.name)).join(', ')}</small></div><span class="mut">${ic('chevron-right')}</span></button>`).join('')}</div>${hiddenCats(type)}</div>`;
+  <div class="card" style="padding:4px 18px">${topCats(type).map(p => `<button class="set" onclick="go('cat','${p.id}')">${catBox(p)}<div class="n">${esc(p.name)}<small class="cut">${kidCats(p.id).map(c => esc(c.name)).join(', ')}</small></div><span class="mut">${ic('chevron-right')}</span></button>`).join('')}</div>${hiddenCats(type)}</div>`;
 }
 let hidOpen = false;
-const hidHead = n => `<button class="set" style="padding:12px 2px" onclick="hidOpen=!hidOpen;render()">${box('dots')}<div class="n">Скрытые: ${n}<small>не показываются и не мешают, операции в них сохранены</small></div><span class="mut">${ic(hidOpen ? 'chevron-up' : 'chevron-down')}</span></button>`;
-const hidRow = (i, name, fn) => `<div class="set">${i}<div class="n">${esc(name)}</div><button class="pill" style="background:#2a2a2f" onclick="${fn}">Вернуть</button></div>`;
-function hiddenCats(type) { const l = live(S.cats).filter(c => c.type === type && c.h).sort(byOrder); return l.length ? `<div class="card" style="padding:2px 14px;margin-top:14px">${hidHead(l.length)}${hidOpen ? l.map(c => hidRow(catBox(c), catName(c.id), `unhide('cats','${c.id}')`)).join('') : ''}</div>` : ''; }
+const hidHead = n => `<button class="set" onclick="hidOpen=!hidOpen;render()">${box('dots')}<div class="n">Скрытые: ${n}<small>не показываются и не мешают, операции в них сохранены</small></div><span class="mut">${ic(hidOpen ? 'chevron-up' : 'chevron-down')}</span></button>`;
+const hidRow = (i, name, fn) => `<div class="set">${i}<div class="n">${esc(name)}</div><button class="pill" onclick="${fn}">Вернуть</button></div>`;
+function hiddenCats(type) { const l = live(S.cats).filter(c => c.type === type && c.h).sort(byOrder); return l.length ? `<div class="card" style="padding:2px 18px;margin-top:14px">${hidHead(l.length)}${hidOpen ? l.map(c => hidRow(catBox(c), catName(c.id), `unhide('cats','${c.id}')`)).join('') : ''}</div>` : ''; }
 function unhide(k, id) { const o = S[k].find(x => x.id === id), p = k === 'cats' && o.parent && catMap.get(o.parent), u = Date.now(); for (const x of [o, p]) if (x?.h) { x.h = 0; x.u = u; } save(); render(); toast('Снова показывается'); }
 function vCat() {
   const c = catMap.get(sub); if (!c || c.x) { view = 'cats'; sub = c?.type || 'exp'; return vCats(); }
   const cnt = new Map(); for (const t of S.tx) if (!t.x && t.cat) cnt.set(t.cat, (cnt.get(t.cat) || 0) + 1); const kids = kidCats(c.id), n = x => (cnt.get(x.id) || 0) + ' ' + plural(cnt.get(x.id) || 0, 'операция', 'операции', 'операций');
   return `<div class="nrw"><div class="r">${bk('cats')}<b>Категория</b><span class="ib"></span></div>
-  <div style="text-align:center;margin:14px 0 18px"><div class="ci" style="width:72px;height:72px;font-size:36px;background:${catColor(c)}">${ic(catIcon(c))}</div><div class="h" style="margin:8px 0 2px">${esc(c.name)}</div><small class="mut">${n(c)}${kids.length ? ' без подкатегории' : ''}</small></div>
+  <div style="text-align:center;margin:14px 0 18px"><div class="ci cc fl" style="width:72px;height:72px;font-size:36px;${catVars(c)}">${ic(catIcon(c))}</div><div class="h" style="margin:8px 0 2px">${esc(c.name)}</div><small class="mut">${n(c)}${kids.length ? ' без подкатегории' : ''}</small></div>
   <button class="btn sec" onclick="editCat('${c.id}')">${ic('pencil')} Название, значок, цвет</button>
-  <div class="day">Подкатегории</div><div class="card" style="padding:4px 14px">${kids.map(k => `<button class="set" onclick="editCat('${k.id}')">${catBox(k)}<div class="n">${esc(k.name)}<small>${n(k)}</small></div><span class="mut">${ic('pencil')}</span></button>`).join('')}<button class="set" onclick="editCat(null,'${c.type}','${c.id}')">${box('plus')}<div class="n">Добавить подкатегорию</div></button></div></div>`;
+  <div class="day">Подкатегории</div><div class="card" style="padding:4px 18px">${kids.map(k => `<button class="set" onclick="editCat('${k.id}')">${catBox(k)}<div class="n">${esc(k.name)}<small>${n(k)}</small></div><span class="mut">${ic('pencil')}</span></button>`).join('')}<button class="set" onclick="editCat(null,'${c.type}','${c.id}')">${box('plus')}<div class="n">Добавить подкатегорию</div></button></div></div>`;
 }
 function vCurs() {
   const used = [...new Set([BASE, 'USD', ...S.settings.curs, ...S.accounts.map(a => a.cur)])];
   return `<div class="nrw"><div class="r">${bk('more')}<b>Валюты и курсы</b><button class="ib" onclick="fetchRates(1)" aria-label="Обновить">${ic('refresh')}</button></div>
-  <div class="card" style="margin:12px 0;padding:4px 14px">${used.map(c => `<div class="set"><div class="n"><b>${c}</b> ${sym(c) !== c ? '· ' + sym(c) : ''}<small>1 ${c} = ${num(conv(1, c, BASE), 'KGS')} сом</small></div>${S.settings.curs.includes(c) && !S.accounts.some(a => a.cur === c && !a.x) && c !== BASE ? `<button class="mut" onclick="setS('curs',S.settings.curs.filter(x=>x!=='${c}'));render()">убрать</button>` : ''}</div>`).join('')}</div>
+  <div class="card" style="margin:12px 0;padding:4px 18px">${used.map(c => `<div class="set"><div class="n"><b>${c}</b> ${sym(c) !== c ? '· ' + sym(c) : ''}<small>1 ${c} = ${num(conv(1, c, BASE), 'KGS')} сом</small></div>${S.settings.curs.includes(c) && !S.accounts.some(a => a.cur === c && !a.x) && c !== BASE ? `<button class="mut" onclick="setS('curs',S.settings.curs.filter(x=>x!=='${c}'));render()">убрать</button>` : ''}</div>`).join('')}</div>
   <button class="btn sec" onclick="addCur()">${ic('plus')} Добавить валюту</button>
   <small class="mut" style="display:block;margin-top:10px">${S.ratesAt ? 'Курсы обновлены ' + when(S.ratesAt) : 'Курсы примерные: ещё ни разу не обновлялись.'}</small></div>`;
 }
@@ -490,7 +661,7 @@ let formCb = null, formDel = null;
 function form(title, fields, onSave, onDelete, delLabel, note, saveLabel) {
   formCb = onSave; formDel = onDelete; $('#sheet').classList.remove('calc');
   const grid = (f, list, draw) => `<div class="fld col"><label>${esc(f.label)}</label><input type="hidden" data-k="${f.k}" value="${att(f.value)}"><div class="pg">${list.map(v => `<button type="button" class="${v === f.value ? 'on' : ''}" onclick="pickOpt(this,'${v}')" ${draw(v)}</button>`).join('')}</div></div>`;
-  $('#sheetBody').innerHTML = `<div class="r"><button class="ib" onclick="closeSheet()" aria-label="Закрыть">${ic('x')}</button><b class="cut">${esc(title)}</b><span class="ib"></span></div><div class="card" style="margin-top:12px;padding:2px 14px">${fields.map(f => f.icons ? grid(f, f.icons, v => `>${ic(v)}`) : f.colors ? grid(f, f.colors, v => `style="background:${v}">`) : `<div class="fld"><label>${esc(f.label)}</label>${f.options
+  $('#sheetBody').innerHTML = `<div class="r"><button class="ib" onclick="closeSheet()" aria-label="Закрыть">${ic('x')}</button><b class="cut">${esc(title)}</b><span class="ib"></span></div><div class="card" style="margin-top:12px;padding:2px 18px">${fields.map(f => f.icons ? grid(f, f.icons, v => `>${ic(v)}`) : f.colors ? grid(f, f.colors, v => `style="background:${v}">`) : `<div class="fld"><label>${esc(f.label)}</label>${f.options
     ? `<select data-k="${f.k}">${f.options.map(([v, n]) => `<option value="${att(v)}" ${String(v) === String(f.value) ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>`
     : f.type === 'date' ? dateBox(f.value, 'this.previousElementSibling.textContent=dl(this.value||today())', f.k)
     : `<input data-k="${f.k}" type="${f.type || 'text'}" ${f.mode ? `inputmode="${f.mode}"` : ''} value="${att(f.value ?? '')}" placeholder="${esc(f.ph || '')}">`}</div>`).join('')}</div>
@@ -502,7 +673,7 @@ function pickOpt(el, v) { el.closest('.fld').querySelector('input').value = v; f
 // A date in words ("22 декабря") over the system date picker, whose own text depends on the computer's language.
 const dateBox = (v, js, k) => `<span class="dbox">${ic('calendar')}<span>${v ? dl(v) : 'с самого начала'}</span><input type="date" ${k ? `data-k="${k}"` : ''} value="${v || ''}" onchange="${js}" onclick="try{this.showPicker()}catch(e){}"></span>`;
 function formSave() { const v = {}; document.querySelectorAll('#sheetBody [data-k]').forEach(e => v[e.dataset.k] = e.value); formCb(v); }
-function closeSheet(pop) { const n = depth, was = $('#sheet').classList.contains('on'); depth = 0; $('#sheet').classList.remove('on', 'calc'); $('#sheetBody').innerHTML = ''; if (was && !pop && history.state?.sheet) { popSkip++; history.go(-n); } }
+function closeSheet(pop) { const n = depth, was = $('#sheet').classList.contains('on'); depth = 0; $('#sheet').classList.remove('on', 'calc'); $('#sheetBody').innerHTML = ''; tint(); if (was && !pop && history.state?.sheet) { popSkip++; history.go(-n); } }
 const curOpts = () => [...new Set([BASE, 'USD', ...S.settings.curs, ...S.accounts.map(a => a.cur), 'ETH', 'BTC', 'USDT'])].map(c => [c, c]);
 const accOpts = keep => live(S.accounts).filter(a => !a.h || a.id === keep).sort(byOrder).map(a => [a.id, a.name]);
 function catOpts(type, keep) { const all = live(S.cats).filter(c => c.type === type && (!c.h || c.id === keep || catMap.get(keep)?.parent === c.id)), out = []; for (const p of all.filter(c => !c.parent || !catMap.has(c.parent)).sort(byOrder)) { out.push([p.id, p.name]); for (const c of all.filter(c => c.parent === p.id).sort(byOrder)) out.push([c.id, '   ' + p.name + ' / ' + c.name]); } return out; }
@@ -518,7 +689,7 @@ function editAcc(id) {
     if (a && !!v.h !== !!a.h) o.h = v.h ? 1 : 0;
     if (a) Object.assign(a, o); else S.accounts.push({ id: uid(), ...o });
     save(); closeSheet(); runDep(); render(); if (CRYPTO[v.cur]) fetchRates();
-  }, a && (() => { if (used) return toast('На счёте есть операции — удалить нельзя, но можно скрыть'); if (!confirm('Удалить счёт «' + a.name + '»?')) return; a.x = 1; a.u = Date.now(); save(); closeSheet(); render(); }), '', (a?.dep ? 'Проценты начисляются сами в последний день месяца. ' : '') + (used ? 'Валюту этого счёта сменить нельзя: на нём уже есть операции в ' + a.cur + '. Для другой валюты создайте новый счёт.' : ''));
+  }, a && (() => { if (used) return toast('На счёте есть операции — удалить нельзя, но можно скрыть'); if (!confirm('Удалить счёт «' + a.name + '»?')) return; a.x = 1; a.u = Date.now(); save(); closeSheet(); render(); }), '', (a?.dep ? 'Проценты начисляются сами в последний день месяца. ' + (f => f ? `За ${monthName(f.next.d).toLowerCase()} будет +${money(Math.round(f.next.v), a.cur)}, в конце вклада ${money(Math.round(f.end), a.cur)}. ` : '')(depForecast(a)) : '') + (used ? 'Валюту этого счёта сменить нельзя: на нём уже есть операции в ' + a.cur + '. Для другой валюты создайте новый счёт.' : ''));
 }
 function editCat(id, type, parent) {
   const c = id && catMap.get(id); type = c?.type || type || 'exp'; const kids = c && S.cats.some(x => !x.x && x.parent === id), top = !(c ? c.parent : parent);
@@ -576,7 +747,7 @@ function drawPick() {
   const type = F.t === 'i' ? 'inc' : 'exp';
   $('#sheet').classList.remove('calc');
   $('#sheetBody').innerHTML = `<div class="r"><button class="ib" onclick="F.pick=F.then=false;drawTx()" aria-label="Назад">${ic('chevron-left')}</button><b>${type === 'exp' ? 'Куда потратили' : 'Откуда доход'}</b><span class="ib"></span></div>
-  <div class="cg" style="margin-top:14px">${topCats(type).map(c => `<button onclick="pickCat('${c.id}')"><div class="ci" style="background:${catColor(c)}">${ic(catIcon(c))}</div><div class="nm">${esc(c.name)}</div></button>`).join('')}</div>`;
+  <div class="cg" style="margin-top:14px">${topCats(type).map(c => `<button onclick="pickCat('${c.id}')"><div class="ci cc fl" style="${catVars(c)}">${ic(catIcon(c))}</div><div class="nm">${esc(c.name)}</div></button>`).join('')}</div>`;
   sheetOpen(); fitNames(); if (depth === 1) { depth = 2; history.pushState({ sheet: 1, v: view, s: sub }, ''); }
 }
 function pickCat(id) { F.cat = id; F.pick = false; const kids = S.cats.some(c => !c.x && c.parent === id), then = F.then; F.then = false; if (then && !kids && saveCalc()) return; if (then && kids) toast('Выберите подкатегорию или нажмите ✓'); drawTx(); }
@@ -594,9 +765,9 @@ function drawTx() {
   const side = foreign ? ['debit', F.t === 'i' ? 'Зачислится' : 'Спишется', F.debit, a.cur] : isX ? ['toAmt', 'Поступит', F.toAmt, b.cur] : null;
   $('#sheetBody').innerHTML = `<div class="r"><button class="ib" onclick="closeSheet()" aria-label="Закрыть">${ic('x')}</button><div class="seg">${[['e', 'Расход'], ['i', 'Доход'], ['x', 'Обмен']].map(([k, n]) => `<button class="${F.t === k ? 'on' : ''}" onclick="fset('t','${k}')">${n}</button>`).join('')}</div>${F.id ? `<button class="ib" onclick="delTx()" aria-label="Удалить">${ic('trash')}</button>` : '<span class="ib"></span>'}</div>
   <div class="ft">${accBox('acc', F.acc, F.t === 'i' ? 'На счёт' : 'Со счёта')}
-  ${isX ? accBox('to', F.to, 'На счёт') : `<button class="fb" style="${top ? 'background:' + catColor(top) : ''}" onclick="F.pick=true;drawTx()">${ic(top ? catIcon(top) : 'category')}<div><small>${F.t === 'i' ? 'Источник' : 'Категория'}</small><b>${top ? esc(top.name) : 'Выбрать'}</b></div></button>`}</div>
-  ${kids.length ? `<div class="scroll subs">${kids.map(k => `<button class="pill ln2" style="${F.cat === k.id ? `background:${catColor(top)};border-color:${catColor(top)}` : ''}" onclick="F.cat=F.cat==='${k.id}'?'${top.id}':'${k.id}';drawTx()">${esc(k.name)}</button>`).join('')}</div>` : ''}
-  <div class="am"><div style="font-size:${F.expr.length > 12 ? 28 : 44}px">${esc(pretty || '0')} <span class="mut" style="font-size:24px">${cs}</span></div>
+  ${isX ? accBox('to', F.to, 'На счёт') : `<button class="fb ${top ? 'cc fl' : ''}" style="${top ? catVars(top) : ''}" onclick="F.pick=true;drawTx()">${ic(top ? catIcon(top) : 'category')}<div><small>${F.t === 'i' ? 'Источник' : 'Категория'}</small><b>${top ? esc(top.name) : 'Выбрать'}</b></div></button>`}</div>
+  ${kids.length ? `<div class="scroll subs">${kids.map(k => `<button class="pill ln2 ${F.cat === k.id ? 'on' : ''}" onclick="F.cat=F.cat==='${k.id}'?'${top.id}':'${k.id}';drawTx()">${esc(k.name)}</button>`).join('')}</div>` : ''}
+  <div class="am"><div class="g" style="font-size:${F.expr.length > 12 ? 30 : 52}px">${esc(pretty || '0')} <span class="mut" style="font-size:24px">${cs}</span></div>
   <div class="eq">${hasOp ? `= ${num(amount, F.cur)} ${cs}` : ''}</div>
   <div class="eq">${side ? `<button class="pill" onclick="editSide('${side[0]}')">${side[1]} ${side[2] === '' ? '—' : num(side[2], side[3])} ${sym(side[3])} ${ic('pencil')}</button>` : ''}</div></div>
   ${F.noteOn || F.note ? `<input class="search" id="fNote" value="${att(F.note)}" placeholder="Что, где, для кого" oninput="F.note=this.value" onkeydown="if(event.key==='Enter')this.blur()">` : ''}
@@ -672,7 +843,7 @@ async function hashPin(pin, salt) { const k = await crypto.subtle.importKey('raw
 function vSec() {
   const on = '<span class="pos">вкл</span>';
   return `<div class="nrw"><div class="r">${bk('more')}<b>Защита</b><span class="ib"></span></div>
-  <div class="card" style="margin:14px 0;padding:4px 14px">
+  <div class="card" style="margin:14px 0;padding:4px 18px">
   ${setRow('hash', 'Код для входа', 'цифры или пароль, от 4 символов', 'togglePin()', L.pin ? on : 'выкл')}
   ${setRow('fingerprint', 'Отпечаток / Windows Hello', 'быстрый вход вместо кода', 'toggleBio()', L.bio ? on : 'выкл')}
   ${setRow('clock', 'Блокировать', 'когда приложение свёрнуто', 'cycleLock()', L.lockMin ? 'через ' + L.lockMin + ' мин' : 'сразу')}
@@ -719,7 +890,7 @@ function vSync() {
   <div class="card" style="margin-top:14px;padding:16px 14px"><div class="r" style="justify-content:flex-start;gap:12px"><span class="${syncState()[2]}" style="font-size:28px">${ic(syncState()[0])}</span><div><b>${syncState()[3]}</b><small class="mut" style="display:block">${L.lastSync ? 'Последний раз: ' + when(L.lastSync) + (L.gHint ? '<br>Аккаунт: ' + esc(L.gHint) : '') : 'Данные есть только на этом устройстве'}</small></div></div></div>
   <button class="btn" onclick="syncNow(true)">${L.lastSync ? 'Синхронизировать сейчас' : 'Войти в Google и синхронизировать'}</button>
   ${syncMsg ? `<p class="mut">${esc(syncMsg)}</p>` : ''}
-  ${L.lastSync ? `<div class="card" style="margin:14px 0;padding:2px 14px">${setRow('refresh', 'Синхронизировать при открытии', 'с первого нажатия, раз в час', 'L.noAuto=!L.noAuto;saveL();render()', L.noAuto ? 'выкл' : '<span class="pos">вкл</span>')}</div>` : ''}
+  ${L.lastSync ? `<div class="card" style="margin:14px 0;padding:2px 18px">${setRow('refresh', 'Синхронизировать при открытии', 'с первого нажатия, раз в час', 'L.noAuto=!L.noAuto;saveL();render()', L.noAuto ? 'выкл' : '<span class="pos">вкл</span>')}</div>` : ''}
   <small class="mut" style="display:block;margin-top:12px">Google даёт приложению доступ на один час, потом его надо обновить нажатием. Поэтому при первом нажатии после открытия на секунду появляется окно Google и само закрывается. Дальше в течение часа всё уходит само.<br><br>Данные лежат в скрытой папке этого приложения на вашем Google Drive. На телефоне и на компьютере входите в один и тот же аккаунт.</small>`;
 }
 // [icon, short text, colour class, full text]
@@ -777,6 +948,7 @@ document.addEventListener('click', e => {
 let swReg = null;
 (async function start() {
   try { Object.assign(L, JSON.parse(localStorage.getItem('budget.local') || '{}')); } catch (e) { }
+  applyLook();
   try { const d = await dbGet('state'); if (d) S = Object.assign(S, d); } catch (e) { toast('Хранилище недоступно: ' + e.message); }
   if (L.tok && L.tok.e > Date.now() + 60000) { gTok = L.tok.t; gExp = L.tok.e; }
   reindex(); lock(); runRec(); await loadImp(); render(); remind();
@@ -784,7 +956,7 @@ let swReg = null;
   if (Date.now() - (S.ratesAt || 0) > 6 * 3600e3) fetchRates();
   if (tokOk()) syncNow(false); else if (L.lastSync && !L.noAuto) loadGis().catch(() => { });
   if (S.accounts.length) navigator.storage?.persist?.().catch(() => { }); // ask the browser not to clear the data when space is low
-  addEventListener('resize', () => { clearTimeout(window._r); window._r = setTimeout(drawNav, 200); });
+  addEventListener('resize', () => { clearTimeout(window._r); window._r = setTimeout(() => $('#sheet').classList.contains('on') ? drawNav() : soft(), 200); });
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
     const had = !!navigator.serviceWorker.controller;
     navigator.serviceWorker.addEventListener('controllerchange', () => { if (!had) return; if ($('#sheet').classList.contains('on') || syncing) return toast('Обновление готово, откроется при следующем запуске'); flush().then(() => location.reload()); });
@@ -821,22 +993,22 @@ function vDebts() {
   if (sub) {
     const p = all.find(x => x.k === sub); if (!p) { sub = ''; return vDebts(); }
     const owes = Object.values(p.net).some(v => v > 0.004), iowe = Object.values(p.net).some(v => v < -0.004), k = att(p.k);
-    const btn = (t, n, cls) => `<button class="btn ${cls}" data-k="${k}" onclick="editDebt(null,'${t}',this.dataset.k)">${n}</button>`;
+    const btn = (t, n, cls) => `<button class="${cls}" data-k="${k}" onclick="editDebt(null,'${t}',this.dataset.k)">${n}</button>`;
     const list = sortedTx().filter(t => DEBT[t.t] && (t.who || '').trim().toLowerCase() === p.k);
-    return `<div class="nrw"><div class="r">${bk('debts')}<b>${esc(p.name)}</b><span class="ib"></span></div>
-    <div style="text-align:center;margin:22px 0 16px"><div class="mut">${owes ? 'Должен мне' : iowe ? 'Я должен' : 'Долгов нет'}</div><div class="big" style="font-size:30px">${netHtml(p)}</div></div>
-    <div class="two">${iowe && !owes ? btn('p', 'Вернул', '') + btn('b', 'Взял ещё', 'sec') : btn('r', 'Вернули', '') + btn('l', 'Дал ещё', 'sec')}</div>
+    return `<div class="nrw"><div class="hero"><div class="r">${bk('debts')}<b class="cut">${esc(p.name)}</b><span class="ib"></span></div>
+    <div style="text-align:center;margin:8px 0 14px"><div class="hl">${owes ? 'Должен мне' : iowe ? 'Я должен' : 'Долгов нет'}</div><div class="g md">${netHtml(p)}</div></div>
+    <div class="acts">${iowe && !owes ? btn('p', 'Вернул', 'a1') + btn('b', 'Взял ещё', '') : btn('r', 'Вернули', 'a1') + btn('l', 'Дал ещё', '')}</div></div>
     ${owes ? `<button class="btn sec" style="margin:0 0 14px" data-k="${k}" onclick="writeOff(this.dataset.k)">Списать в расходы</button>` : ''}
-    <div class="card" style="padding:4px 14px">${list.map(txRow).join('')}</div></div>`;
+    <div class="card" style="padding:4px 18px">${list.map(txRow).join('')}</div></div>`;
   }
   const { mine, theirs } = debtTotals(), open = all.filter(p => Object.values(p.net).some(v => Math.abs(v) > 0.004)).sort((a, b) => a.first < b.first ? -1 : 1), closed = all.filter(p => !open.includes(p)).sort((a, b) => a.last < b.last ? 1 : -1);
   const row = p => `<button class="tx" data-k="${att(p.k)}" onclick="go('debts',this.dataset.k)">${box('user')}<div class="n">${esc(p.name)}<small>с ${dm(p.first)}${p.last !== p.first ? ' · последняя операция ' + dm(p.last) : ''}</small></div><div class="a">${netHtml(p)}</div></button>`;
-  return `<div class="nrw"><div class="h">Долги</div>
-  <div class="two" style="margin:12px 0"><div class="card"><small class="mut">Мне должны</small><div style="font-size:20px;font-weight:700" class="pos">${sums(mine) || '—'}</div></div>
-  <div class="card"><small class="mut">Я должен</small><div style="font-size:20px;font-weight:700" class="${sums(theirs) ? 'neg' : ''}">${sums(theirs) || '—'}</div></div></div>
-  <div class="two" style="margin-bottom:14px"><button class="btn" onclick="editDebt(null,'l')">Дал в долг</button><button class="btn sec" onclick="editDebt(null,'b')">Взял в долг</button></div>
-  <div class="card" style="padding:4px 14px">${open.map(row).join('') || '<p class="mut">Открытых долгов нет.</p>'}</div>
-  ${closed.length ? `<div class="day">Закрытые</div><div class="card" style="padding:4px 14px">${closed.map(row).join('')}</div>` : ''}
+  const each = o => Object.entries(o).map(([c, v]) => `<div class="g fit md">${money(v, c)}</div>`).join('') || '<div class="g md">—</div>';
+  return `<div class="nrw"><div class="hero"><div class="h">Долги</div>
+  <div class="two dd"><div><span class="hl">Мне должны</span><div class="pos">${each(mine)}</div></div><div><span class="hl">Я должен</span><div class="${sums(theirs) ? 'neg' : ''}">${each(theirs)}</div></div></div>
+  <div class="acts"><button class="a1" onclick="editDebt(null,'l')">Дал в долг</button><button onclick="editDebt(null,'b')">Взял в долг</button></div></div>
+  <div class="card" style="padding:4px 18px">${open.map(row).join('') || '<p class="mut">Открытых долгов нет.</p>'}</div>
+  ${closed.length ? `<div class="day">Закрытые</div><div class="card" style="padding:4px 18px">${closed.map(row).join('')}</div>` : ''}
   <small class="mut" style="display:block;margin-top:10px">Долги меняют остаток на счёте, но не попадают ни в расходы, ни в доходы.</small></div>`;
 }
 // A debt that will not come back, or is paid off with a service: it becomes an expense, all at once or in parts. The balance stays as it is.
