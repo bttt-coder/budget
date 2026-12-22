@@ -9,7 +9,8 @@
 <link rel="icon" href="icon.svg"><link rel="apple-touch-icon" href="icon-192.png">
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html,body{margin:0;height:100%;background:#000;color:#fff;font-family:Inter,"Segoe UI",Roboto,system-ui,sans-serif;font-size:15px}
+html,body{margin:0;height:100%;background:#000;color:#fff;font-family:Inter,"Segoe UI",Roboto,system-ui,sans-serif;font-size:15px;overscroll-behavior-x:none}
+#main{overscroll-behavior-x:none;touch-action:pan-y pinch-zoom}
 :root{--mut:#9a9aa3;--card:#1c1c20;--line:#2a2a30;--pos:#3ddc84;--neg:#ff6b6b;--warn:#f5b942}
 button,input,select{font:inherit;color:inherit}
 button{background:none;border:0;cursor:pointer;padding:0}
@@ -83,7 +84,8 @@ input[type=date]{color-scheme:dark}
 .hd>.ib:first-child{font-size:20px}
 .mn{margin:4px 0 8px}.mn b{background:var(--card);border-radius:99px;padding:8px 18px;font-weight:600}
 .cg{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px 4px;text-align:center}
-.cg>button{min-width:0}.cg .nm{font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cg>button{min-width:0}.cg>button:not(.dn){display:flex;flex-direction:column;justify-content:flex-start}.cg>button:has(>.nm:first-child){justify-content:flex-end}
+.cg .nm{font-size:12.5px;line-height:1.18;padding:0 2px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}.cg .nm.s{font-size:11px}.cg .nm.xs{font-size:10px;overflow-wrap:anywhere}
 .cg small{display:block;font-size:12.5px;white-space:nowrap}
 .ci{width:50px;height:50px;border-radius:50%;display:grid;place-items:center;margin:4px auto;font-size:18.5px;background:#26262b;color:#fff}
 .dn{grid-column:2/4;grid-row:2/4;position:relative;align-self:center;padding:0 4px}
