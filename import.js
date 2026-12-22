@@ -115,8 +115,8 @@ function parseXml(text, own) {
     }
     out.push({ bank: 'Карта ' + cur, cur, acct, items: keyed('xml', acct, items) });
   }
-  if (!out.length) throw new Error('в файле нет операций');
-  return out.sort((a, b) => b.items.length - a.items.length)[0];
+  const full = out.filter(o => o.items.length); if (!full.length) throw new Error('в файле нет операций');
+  return full.sort((a, b) => b.items.length - a.items.length); // one statement per currency
 }
 
 /* Demir Bank PDF. pages = [[{x, y, w, s}]] text pieces with positions (from pdf.js). */
@@ -169,17 +169,21 @@ const GUESS = [
 if (typeof module !== 'undefined') module.exports = { readBiff, parseMbank, parseXml, parseDemir, amtOf, GUESS, OWN_DEFAULT };
 
 /* ---------- import screen (browser only; uses the app's globals) ---------- */
-let IMP = null;
+const SERVICE_RE = GUESS.find(g => g[1][0] === 'Software')[0];
+// Statements being sorted out. They are kept on this device until every question is answered, also after a restart.
+let IMPS = [], IMP = null;
+function saveImp() { dbSet('imp', IMPS).catch(e => toast('Не удалось сохранить разбор: ' + e.message)); }
+async function loadImp() { try { IMPS = (await dbGet('imp')) || []; } catch (e) { IMPS = []; } IMPS.forEach(classify); IMP = IMPS[0] || null; }
 function pickStmt() { $('#stmt').value = ''; $('#stmt').click(); }
 async function onStmtFile(f) {
   try {
     const own = [...OWN_DEFAULT, ...(S.settings.own || [])].map(x => x.toLowerCase()), name = f.name.toLowerCase();
     let st;
     if (name.endsWith('.xml')) st = parseXml(await f.text(), own);
-    else if (name.endsWith('.xls')) st = parseMbank(readBiff(await f.arrayBuffer()), own);
-    else if (name.endsWith('.pdf')) { toast('Читаю PDF…'); st = parseDemir(await readPdf(await f.arrayBuffer()), own); }
-    else return toast('Этот формат пока не поддерживается');
-    prepImport(st);
+    else if (name.endsWith('.xls')) st = [parseMbank(readBiff(await f.arrayBuffer()), own)];
+    else if (name.endsWith('.pdf')) { toast('Читаю PDF…'); st = [parseDemir(await readPdf(await f.arrayBuffer()), own)]; }
+    else return toast('Подходят файлы .xls, .pdf и .xml');
+    st.slice().reverse().forEach(prepImport); go('imp');
   } catch (e) { toast('Не удалось прочитать выписку: ' + e.message); }
 }
 // Text pieces with positions from a PDF. pdf.js is loaded only when a PDF is picked.
@@ -189,94 +193,120 @@ async function readPdf(buf) {
   for (let p = 1; p <= doc.numPages; p++) { const tc = await (await doc.getPage(p)).getTextContent(); pages.push(tc.items.filter(i => i.str && i.str.trim()).map(i => ({ x: i.transform[4], y: i.transform[5], w: i.width, s: i.str }))); }
   return pages;
 }
+const dayN = d => Date.parse(d) / 864e5;
 function prepImport(st) {
   reindex();
   const accs = live(S.accounts).sort(byOrder), acc = accs.find(a => a.cur === st.cur) || accs[0];
-  const have = new Set(S.tx.map(t => t.id)), last = S.tx.reduce((m, t) => !t.x && (!t.src || t.src === st.bank) && t.d > m && t.d <= today() ? t.d : m, '');
-  const dayN = d => Date.parse(d) / 864e5, pool = S.tx.filter(t => !t.x && t.t !== 'x' && accMap.has(t.acc) && !t.id.startsWith('imp:')).map(t => ({ t, c: accMap.get(t.acc).cur, n: dayN(t.d), used: false }));
-  const expCats = live(S.cats).filter(c => c.type === 'exp'), incCats = live(S.cats).filter(c => c.type === 'inc');
+  // The 1Money history (numeric ids) is taken as complete up to its last day; everything after it comes from the statement.
+  // Own entries and subscriptions must not move this date, or earlier bank operations would be hidden.
+  const last = S.tx.reduce((m, t) => !t.x && /^\d+$/.test(t.id) && t.d > m && t.d <= today() ? t.d : m, '');
+  const same = p => p.bank === st.bank && p.cur === st.cur && p.acct === st.acct, prev = IMPS.find(same), was = new Map((prev?.items || []).map(i => [i.key, i]));
+  const keys = new Set(st.items.map(i => i.key));
+  const items = [...st.items.map(i => was.get(i.key)?.ans || was.get(i.key)?.nodup ? was.get(i.key) : i), ...(prev?.items || []).filter(i => !keys.has(i.key))];
+  IMP = { bank: st.bank, cur: st.cur, acct: st.acct, items, acc: prev && accMap.has(prev.acc) ? prev.acc : acc.id, from: last ? iso(new Date(Date.parse(last + 'T12:00') + 864e5)) : '' };
+  IMPS = [IMP, ...IMPS.filter(p => !same(p))]; classify(IMP); saveImp();
+}
+// Decide what every operation is. Operations the user already answered (ans) stay as they are.
+function classify(P) {
+  reindex();
+  const have = new Set(S.tx.map(t => t.id));
+  const pool = S.tx.filter(t => !t.x && t.t !== 'x' && accMap.has(t.acc) && !t.id.startsWith('imp:') && (!P.from || t.d >= iso(new Date(Date.parse(P.from + 'T12:00') - 7 * 864e5)))).map(t => ({ t, c: accMap.get(t.acc).cur, n: dayN(t.d), used: false }));
+  const expCats = live(S.cats).filter(c => c.type === 'exp');
   const byName = (list, names) => { for (const n of names) { const c = list.find(c => c.name.trim().toLowerCase() === n.toLowerCase()); if (c) return c.id; } return ''; };
-  const defExp = byName(expCats, ['Other', 'Miscellaneous', 'Другое']) || expCats[0]?.id || '', defInc = byName(incCats, ['Other', 'Другое', 'Доход']) || incCats[0]?.id || '';
   const words = new Map(); // word in past notes -> category counts
   for (const t of S.tx) { if (t.x || t.t !== 'e' || !t.note) continue; for (const w of t.note.toLowerCase().split(/[^a-zа-яё0-9]+/i)) if (w.length >= 4) { const m = words.get(w) || words.set(w, new Map()).get(w); m.set(t.cat, (m.get(t.cat) || 0) + 1); } }
+  const okCat = id => catMap.has(id) && !catMap.get(id).x;
   const guess = it => {
     const text = (it.merchant + ' ' + it.desc).toLowerCase();
-    for (const r of live(S.rules || [])) if (text.includes(r.kw) && (r.cat === 'own' || (catMap.has(r.cat) && !catMap.get(r.cat).x && (catMap.get(r.cat).type === 'exp') === (it.dir === 'out')))) return r.cat;
+    for (const r of live(S.rules || [])) if (text.includes(r.kw) && (r.cat === 'own' || (okCat(r.cat) && (catMap.get(r.cat).type === 'exp') === (it.dir === 'out')))) return r.cat;
     if (it.dir === 'in') return '';
-    let best = '', bn = 1; for (const w of it.merchant.toLowerCase().split(/[^a-zа-яё0-9]+/i)) { const m = words.get(w); if (m) { let tot = 0; for (const n of m.values()) tot += n; for (const [c, n] of m) if (n > bn && n >= 3 && n / tot >= 0.6 && catMap.has(c) && !catMap.get(c).x) { best = c; bn = n; } } }
+    let best = '', bn = 1; for (const w of it.merchant.toLowerCase().split(/[^a-zа-яё0-9]+/i)) { const m = words.get(w); if (m) { let tot = 0; for (const n of m.values()) tot += n; for (const [c, n] of m) if (n > bn && n >= 3 && n / tot >= 0.6 && okCat(c)) { best = c; bn = n; } } }
     if (best) return best;
     for (const [re, names] of GUESS) if (re.test(text)) { const id = byName(expCats, names); if (id) return id; }
     return '';
   };
-  // A charge that looks like one of the subscriptions but with another amount: ask whether the subscription changed.
+  // Which subscription is this charge? The names must share a word; a charge the app already wrote nearby wins, then the closest amount.
   const STOPW = new Set(['subscription', 'plan', 'account', 'updated', 'price', 'second', 'приложение', 'аккаунт', 'подписка']);
   const recs = live(S.rec).filter(r => r.active && accMap.has(r.acc) && r.amt > 0).map(r => ({ r, w: r.name.toLowerCase().split(/[^a-zа-яё0-9]+/i).filter(w => w.length >= 4 && !STOPW.has(w)) }));
-  const subMatch = it => {
-    const text = (it.merchant + ' ' + it.desc).toLowerCase(); let best = null;
+  const nearest = (n, f) => pool.filter(p => !p.used && f(p)).sort((a, b) => Math.abs(a.n - n) - Math.abs(b.n - n))[0];
+  const span = r => r.every === 'week' ? 2 : 6;
+  const subMatch = (it, n) => {
+    const text = (it.merchant + ' ' + it.desc).toLowerCase(), c = [];
     for (const { r, w } of recs) {
       const sc = w.filter(x => text.includes(x)).length; if (!sc) continue;
-      const rc = accMap.get(r.acc).cur, exact = (it.orig && it.orig.c === rc) || st.cur === rc, neu = it.orig && it.orig.c === rc ? it.orig.a : r2(conv(it.amt, st.cur, rc)), diff = Math.abs(neu - r.amt) / r.amt;
-      if (!best || sc > best.sc || (sc === best.sc && diff < best.diff)) best = { r, sc, neu, diff, exact, rc };
+      const rc = accMap.get(r.acc).cur, exact = (it.orig && it.orig.c === rc) || P.cur === rc, neu = it.orig && it.orig.c === rc ? it.orig.a : r2(conv(it.amt, P.cur, rc));
+      const old = nearest(n, p => p.t.t === 'e' && Math.abs(p.n - n) <= span(r) && (p.t.rid === r.id || (p.t.note || '').trim().toLowerCase() === r.name.toLowerCase()));
+      c.push({ r, sc, neu, diff: Math.abs(neu - r.amt) / r.amt, exact, rc, old });
     }
-    return best;
+    return c.sort((a, b) => b.sc - a.sc || !!b.old - !!a.old || a.diff - b.diff)[0];
   };
-  for (const it of st.items) {
-    it.have = have.has(it.key); const n = dayN(it.d), tt = it.dir === 'out' ? 'elp' : 'irb';
-    const hit = pool.find(p => !p.used && tt.includes(p.t.t) && Math.abs(p.n - n) <= 2 && ((p.c === st.cur && Math.abs(p.t.amt - it.amt) < 0.011) || (it.orig && p.c === it.orig.c && Math.abs(p.t.amt - it.orig.a) < 0.011)));
-    if (hit) { hit.used = true; it.dup = true; if (hit.t.rid) it.auto = true; } // auto: the app itself already wrote this subscription charge
-    const sm = it.dir === 'out' && !it.have && !it.dup ? subMatch(it) : null;
+  const eq = (a, b) => Math.abs(a - b) < 0.011, near = (a, b, p) => Math.abs(a - b) <= p * Math.max(a, b);
+  for (const it of P.items) {
+    it.have = have.has(it.key); if (it.ans || it.have || (P.from && it.d < P.from)) continue;
+    const n = dayN(it.d), tt = it.dir === 'out' ? 'elp' : 'irb'; it.dup = it.auto = false; it.dupOf = it.repl = it.sid = ''; delete it.sub;
+    const find = f => nearest(n, p => tt.includes(p.t.t) && Math.abs(p.n - n) <= 2 && f(p));
+    const hit = it.nodup ? null : find(p => (p.c === P.cur && eq(p.t.amt, it.amt)) || (it.orig && ((p.c === it.orig.c && eq(p.t.amt, it.orig.a)) || (p.t.orig && p.t.orig.c === it.orig.c && eq(p.t.orig.a, it.orig.a)))));
+    const sm = it.dir === 'out' && !hit ? subMatch(it, n) : null;
+    // the same purchase entered by hand in another currency: the amounts are only close, so ask
+    const like = hit || sm || it.nodup ? null : find(p => (p.c === P.cur && p.t.orig && near(p.t.amt, it.amt, 0.04)) || (p.c !== P.cur && Math.abs(p.n - n) <= 1 && near(conv(p.t.amt, p.c, P.cur), it.amt, 0.015)));
+    const m = hit || like;
+    if (m) { m.used = true; if (hit && m.t.rid) { it.auto = true; it.sid = m.t.rid; } else { it.dup = true; it.dupOf = [catName(m.t.cat), m.t.note, money(m.t.amt, m.c), dm(m.t.d)].filter(Boolean).join(', '); } }
     const g = guess(it); if (g === 'own') it.own = true;
     it.cat = g && g !== 'own' ? g : ''; it.guess = it.cat;
-    if (sm && sm.diff > (sm.exact ? 0.02 : 0.08)) {
-      const nm = sm.r.name.toLowerCase(), old = pool.find(p => !p.used && p.t.t === 'e' && Math.abs(p.n - n) <= 6 && (p.t.rid === sm.r.id || (p.t.note || '').toLowerCase() === nm));
-      if (old) old.used = true;
-      it.sub = { id: sm.r.id, name: sm.r.name, was: sm.r.amt, neu: sm.neu, cur: sm.rc, exact: sm.exact, tx: old ? old.t.id : '' }; it.own = false;
-      if (catMap.has(sm.r.cat) && !catMap.get(sm.r.cat).x) it.cat = it.guess = sm.r.cat;
+    if (sm) {
+      if (sm.old) sm.old.used = true;
+      it.own = false; it.sid = sm.r.id; const oc = sm.old?.t.cat; it.cat = it.guess = okCat(oc) ? oc : okCat(sm.r.cat) ? sm.r.cat : it.cat;
+      if (sm.diff > (sm.exact ? 0.02 : 0.08)) it.sub = { id: sm.r.id, name: sm.r.name, was: sm.r.amt, neu: sm.neu, cur: sm.rc, exact: sm.exact };
+      it.repl = sm.old ? sm.old.t.id : ''; // the bank's charge takes the place of the app's own record
     }
-    it.q = !it.have && !it.own && !it.auto && !it.sub && (it.dup || !it.cat); // unclear: ask the user
-    it.on = !it.have && !it.own && !it.q && !it.auto;
+    it.q = !it.own && !it.auto && !it.sub && (it.dup || !it.cat); // unclear: ask the user
+    it.on = !it.own && !it.q && !it.auto && !it.sub;
   }
-  const first = last ? iso(new Date(Date.parse(last) + 864e5)) : '';
-  IMP = { ...st, acc: acc.id, from: first };
-  go('imp');
 }
-function impList() { return IMP.items.filter(i => !IMP.from || i.d >= IMP.from).sort((a, b) => a.d < b.d ? 1 : a.d > b.d ? -1 : (b.time || '').localeCompare(a.time || '')); }
+const impOpen = i => !i.have && (i.q || (i.sub && !i.sub.ans)); // still waits for an answer
+const impIn = (P, i) => !P.from || i.d >= P.from;
+const impCount = P => P.items.filter(i => impIn(P, i) && impOpen(i)).length;
+function impList() { return IMP.items.filter(i => impIn(IMP, i)).sort((a, b) => a.d < b.d ? 1 : a.d > b.d ? -1 : (b.time || '').localeCompare(a.time || '')); }
+function impKeep(f) { const y = $('#main').scrollTop; f(); saveImp(); render(); $('#main').scrollTop = y; }
 function vImp() {
   if (!IMP) return vMore();
-  const all = impList(), qs = all.filter(i => i.q), subs = all.filter(i => i.sub && !i.sub.ans && !i.have), list = all.filter(i => !i.q), a = accMap.get(IMP.acc), n = list.filter(i => i.on).length, sum = list.filter(i => i.on).reduce((s, i) => s + (i.dir === 'out' ? i.amt : -i.amt), 0);
-  const qText = i => i.dup ? 'Похоже, это уже записано вручную. Добавить ещё раз?' : i.dir === 'in' ? 'Это доход или вы сами себе закинули?' : /^Перевод/.test(i.merchant) ? 'Перевод человеку — это расход? В какую категорию?' : 'Куда отнести этот расход?';
-  const qBtn = 'background:#2a2a2f;border-radius:10px;padding:8px 12px;font-size:12.5px';
+  const all = impList(), qs = all.filter(i => i.q && !i.have), subs = all.filter(i => i.sub && !i.sub.ans && !i.have), list = all.filter(i => !impOpen(i)), a = accMap.get(IMP.acc), on = list.filter(i => i.on && !i.have), n = on.length, left = qs.length + subs.length, sum = on.reduce((s, i) => s + (i.dir === 'out' ? i.amt : 0), 0);
+  const qText = i => i.dup ? 'Похоже, это уже записано: ' + esc(i.dupOf || '') : i.dir === 'in' ? 'Это доход или вы сами себе закинули?' : /^Перевод/.test(i.merchant) ? 'Перевод человеку — это расход? В какую категорию?' : 'Куда отнести этот расход?';
   const cnt = f => list.filter(f).length, opts = t => catOpts(t).map(([v, nm]) => `<option value="${v}">${esc(nm.trim())}</option>`).join(''), oe = opts('exp'), oi = opts('inc');
-  const badge = i => i.sub ? '<span class="mut">подписка: ' + esc(i.sub.name) + '</span>' : i.debt ? '<span class="pos">' + (i.dir === 'in' ? 'вернули долг: ' : 'в долг: ') + esc(i.debt) + '</span>' : i.have ? '<span class="mut">уже загружено</span>' : i.dup ? '<span class="mut">похоже, уже записано</span>' : i.own ? '<span class="mut">перевод себе</span>' : i.dir === 'in' ? '<span class="pos">поступление</span>' : '';
-  setTimeout(() => document.querySelectorAll('#main select[data-k]').forEach(s => { const it = IMP.items.find(i => i.key === s.dataset.k); if (it) s.value = it.cat; }), 0);
-  return `<div class="r"><button class="pill" onclick="IMP=null;go('more')">‹ Отмена</button><b>${esc(IMP.bank)} · ${IMP.cur}</b><span style="width:70px"></span></div>
+  const badge = i => i.debt ? '<span class="pos">' + (i.dir === 'in' ? 'вернули долг: ' : 'в долг: ') + esc(i.debt) + '</span>' : i.have ? 'уже загружено' : i.auto ? 'уже записано как подписка' : i.sid && i.repl ? 'подписка, заменит запись приложения' : i.sid ? 'подписка' : i.own ? 'перевод себе' : i.ans === 'skip' ? 'не учитывать' : i.dir === 'in' ? '<span class="pos">поступление</span>' : '';
+  setTimeout(() => document.querySelectorAll('#main select[data-k]').forEach(s => { const it = IMP?.items.find(i => i.key === s.dataset.k); if (it) s.value = it.cat; }), 0);
+  const amt = i => `<b class="${i.dir === 'in' ? 'pos' : ''}" style="white-space:nowrap">${i.dir === 'in' ? '+' : '−'}${money(i.amt, IMP.cur)}</b>`;
+  return `<div class="r">${bk('home')}<b>Выписка</b><button class="pill" onclick="impDrop()">${ic('trash')} Убрать</button></div>
+  ${IMPS.length > 1 ? `<div class="chips" style="margin-top:12px">${IMPS.map((p, k) => `<button class="pill ${p === IMP ? 'on' : ''}" onclick="IMP=IMPS[${k}];render()">${esc(p.bank)} · ${p.cur}${impCount(p) ? ' · ' + impCount(p) : ''}</button>`).join('')}</div>` : ''}
   <div class="card" style="margin:12px 0;padding:2px 14px">
-    <div class="fld"><label>В счёт</label><select onchange="IMP.acc=this.value;render()">${accOpts().map(([v, nm]) => `<option value="${v}" ${v === IMP.acc ? 'selected' : ''}>${esc(nm)}</option>`).join('')}</select></div>
-    <div class="fld"><label>Начиная с даты</label><input type="date" value="${IMP.from}" onchange="IMP.from=this.value;render()"></div>
+    <div class="fld"><label>Банк</label><span style="flex:1;text-align:right">${esc(IMP.bank)} · ${IMP.cur}</span></div>
+    <div class="fld"><label>В счёт</label><select onchange="impKeep(()=>IMP.acc=this.value)">${accOpts().map(([v, nm]) => `<option value="${v}" ${v === IMP.acc ? 'selected' : ''}>${esc(nm)}</option>`).join('')}</select></div>
+    <div class="fld"><label>Начиная с даты</label>${dateBox(IMP.from, "impKeep(()=>{IMP.from=this.value;classify(IMP)})")}</div>
   </div>
-  ${subs.length ? `<div class="h" style="font-size:17px;margin:14px 0 8px">Подписки: ${subs.length}</div>${subs.map(i => `<div class="card" style="margin-bottom:8px;border:1px solid #534AB7">
-    <div class="r"><b style="min-width:0;overflow:hidden;text-overflow:ellipsis">🔁 ${esc(i.sub.name)}</b><b style="white-space:nowrap">−${money(i.amt, IMP.cur)}</b></div>
-    <small class="mut" style="display:block;margin:2px 0 8px">${i.d.slice(8)}.${i.d.slice(5, 7)} · ${esc(i.merchant.slice(0, 60))}</small>
-    <div style="margin-bottom:8px">В подписке записано ${money(i.sub.was, i.sub.cur)}, а банк списал ${i.sub.exact ? '' : '≈ '}${money(i.sub.neu, i.sub.cur)}. Цена изменилась?</div>
-    <div class="chips"><button style="${qBtn};background:#fff;color:#000;font-weight:600" onclick="impSub('${i.key}','upd')">Да, теперь ${money(i.sub.neu, i.sub.cur)}</button><button style="${qBtn}" onclick="impSub('${i.key}','keep')">Нет, только в этот раз</button><button style="${qBtn}" onclick="impSub('${i.key}','no')">Это не эта подписка</button></div></div>`).join('')}` : ''}
-  ${qs.length ? `<div class="h" style="font-size:17px;margin:14px 0 8px">Вопросы: ${qs.length}</div>${qs.map(i => `<div class="card" style="margin-bottom:8px;border:1px solid #3a3a40">
-    <div class="r"><b style="min-width:0;overflow:hidden;text-overflow:ellipsis">${esc(i.merchant)}</b><b class="${i.dir === 'in' ? 'pos' : ''}" style="white-space:nowrap">${i.dir === 'in' ? '+' : '−'}${money(i.amt, IMP.cur)}</b></div>
-    <small class="mut" style="display:block;margin:2px 0 8px">${i.d.slice(8)}.${i.d.slice(5, 7)} · ${esc(i.desc.slice(0, 70))}</small>
-    <div style="margin-bottom:8px">${qText(i)}</div>
-    <div class="chips"><select style="${qBtn};border:0;max-width:100%;background:#fff;color:#000;font-weight:600" onchange="impAns('${i.key}','cat',this.value)"><option value="">${i.dir === 'in' ? 'Доход → категория' : 'Расход → категория'}</option>${i.dir === 'out' ? oe : oi}</select>
-    <button style="${qBtn}" onclick="impAns('${i.key}','debt')">${i.dir === 'in' ? 'Вернули долг' : 'Дал в долг'}</button><button style="${qBtn}" onclick="impAns('${i.key}','own')">Это я себе</button><button style="${qBtn}" onclick="impAns('${i.key}','skip')">Не учитывать</button></div></div>`).join('')}
-  <small class="mut" style="display:block;margin:4px 0 14px">Ответ запомню: в следующих выписках такие же операции разнесу сам.</small>` : ''}
-  <div class="chips" style="margin-bottom:10px"><span class="pill on">К добавлению: ${n}</span><span class="pill">переводы себе: ${cnt(i => i.own)}</span><span class="pill">уже есть: ${cnt(i => i.have || i.dup)}</span><span class="pill">поступления: ${cnt(i => i.dir === 'in' && !i.own)}</span></div>
-  ${a.cur !== IMP.cur ? `<p class="neg">Валюта выписки (${IMP.cur}) не совпадает с валютой счёта (${a.cur}).</p>` : ''}
-  <div class="card" style="padding:4px 14px">${list.map(i => `<div class="tx" style="align-items:flex-start"><input type="checkbox" style="width:20px;height:20px;margin-top:8px;flex:none" ${i.on ? 'checked' : ''} ${i.have ? 'disabled' : ''} onchange="impToggle('${i.key}',this.checked)">
-    <div class="n" style="white-space:normal">${esc(i.merchant)}<small>${i.d.slice(8)}.${i.d.slice(5, 7)} · ${badge(i) || esc(i.desc.slice(0, 50))}</small>
-    <select data-k="${i.key}" style="margin-top:4px;background:#2a2a2f;border:0;border-radius:8px;padding:5px 6px;max-width:100%;font-size:12.5px" onchange="impCat('${i.key}',this.value)"><option value="">— категория —</option>${i.dir === 'out' ? oe : oi}</select></div>
-    <div class="a ${i.dir === 'in' ? 'pos' : ''}">${i.dir === 'in' ? '+' : '−'}${money(i.amt, IMP.cur)}</div></div>`).join('') || (qs.length ? '<p class="mut">Ответьте на вопросы выше.</p>' : '<p class="mut">Новых операций после последней записи нет. Чтобы увидеть более ранние, измените дату выше.</p>')}</div>
-  <button class="btn" onclick="impSave()">Добавить: ${n} (−${money(sum, IMP.cur)})${qs.length + subs.length ? ' · вопросов осталось: ' + (qs.length + subs.length) : ''}</button>
-  <small class="mut" style="display:block;margin-top:8px">Переводы самому себе не учитываются. Всё, в чём я не уверен, вынесено в вопросы выше.</small>`;
+  ${a.cur !== IMP.cur ? `<p class="neg">Выписка в ${IMP.cur}, а счёт в ${a.cur}. Выберите счёт в ${IMP.cur} или создайте его во вкладке «Счета».</p>` : ''}
+  ${subs.length ? `<div class="h" style="font-size:17px;margin:14px 0 8px">Подписки: ${subs.length}</div>${subs.map(i => `<div class="card qc">
+    <div class="r"><b class="cut">${ic('repeat')} ${esc(i.sub.name)}</b>${amt(i)}</div>
+    <small class="mut">${dm(i.d)} · ${esc(i.merchant.slice(0, 60))}</small>
+    <div style="margin:8px 0">В подписке записано ${money(i.sub.was, i.sub.cur)}, а банк списал ${i.sub.exact ? '' : '≈ '}${money(i.sub.neu, i.sub.cur)}. Цена изменилась?</div>
+    <div class="chips"><button class="qb w" onclick="impSub('${i.key}','upd')">Да, теперь ${money(i.sub.neu, i.sub.cur)}</button><button class="qb" onclick="impSub('${i.key}','keep')">Нет, только в этот раз</button><button class="qb" onclick="impSub('${i.key}','no')">Это не эта подписка</button></div></div>`).join('')}` : ''}
+  ${qs.length ? `<div class="h" style="font-size:17px;margin:14px 0 8px">Вопросы: ${qs.length}</div>${qs.map(i => `<div class="card qc">
+    <div class="r"><b class="cut">${esc(i.merchant)}</b>${amt(i)}</div>
+    <small class="mut">${dm(i.d)} · ${esc(i.desc.slice(0, 70))}</small>
+    <div style="margin:8px 0">${qText(i)}</div>
+    <div class="chips">${i.dup ? `<button class="qb w" onclick="impAns('${i.key}','skip')">Да, уже записано</button><button class="qb" onclick="impAns('${i.key}','new')">Нет, это другая операция</button>` : `<select class="qb w" style="max-width:100%" onchange="impAns('${i.key}','cat',this.value)"><option value="">${i.dir === 'in' ? 'Доход → категория' : 'Расход → категория'}</option>${i.dir === 'out' ? oe : oi}</select>
+    <button class="qb" onclick="impAns('${i.key}','debt')">${i.dir === 'in' ? 'Вернули долг' : 'Дал в долг'}</button><button class="qb" onclick="impAns('${i.key}','own')">Это я себе</button><button class="qb" onclick="impAns('${i.key}','skip')">Не учитывать</button>`}</div></div>`).join('')}` : ''}
+  ${left ? '<small class="mut" style="display:block;margin:4px 0 14px">Ответы запоминаются. Можно ответить на часть, закрыть приложение и вернуться позже: вопросы останутся.</small>' : ''}
+  <div class="chips" style="margin-bottom:10px"><span class="pill on">К добавлению: ${n}</span><span class="pill">себе: ${cnt(i => i.own)}</span><span class="pill">уже есть: ${cnt(i => i.have || i.auto)}</span></div>
+  <div class="card" style="padding:4px 14px">${list.map(i => `<div class="tx" style="align-items:flex-start"><input type="checkbox" style="width:22px;height:22px;margin-top:6px;flex:none" ${i.on ? 'checked' : ''} ${i.have ? 'disabled' : ''} onchange="impToggle('${i.key}',this.checked)">
+    <div class="n" style="white-space:normal">${esc(i.merchant)}<small>${dm(i.d)} · ${badge(i) || esc(i.desc.slice(0, 50))}</small>
+    ${i.have || i.debt ? '' : `<select data-k="${i.key}" class="qb" style="margin-top:4px;padding:6px 8px;max-width:100%" onchange="impCat('${i.key}',this.value)"><option value="">— категория —</option>${i.dir === 'out' ? oe : oi}</select>`}</div>
+    <div class="a">${amt(i)}</div></div>`).join('') || (left ? '<p class="mut">Ответьте на вопросы выше.</p>' : '<p class="mut">Новых операций нет. Чтобы увидеть более ранние, измените дату выше.</p>')}</div>
+  <button class="btn" onclick="impSave()">${n ? `Добавить: ${n} (−${money(sum, IMP.cur)})` : left ? 'Ответьте на вопросы выше' : 'Готово'}</button>
+  ${n && left ? `<small class="mut" style="display:block;margin-top:8px">Без ответа: ${left}. Они останутся здесь.</small>` : ''}`;
 }
-function impToggle(k, v) { const it = IMP.items.find(i => i.key === k); if (it) it.on = v; const y = $('#main').scrollTop; render(); $('#main').scrollTop = y; }
-function impCat(k, v) { const it = IMP.items.find(i => i.key === k); if (it) { it.cat = v; if (v) delete it.debt; } }
+function impDrop() { const n = impCount(IMP); if (!confirm(n ? `Убрать выписку? Вопросов без ответа: ${n}. Её можно будет загрузить снова.` : 'Убрать выписку? Её можно будет загрузить снова.')) return; IMPS = IMPS.filter(p => p !== IMP); IMP = IMPS[0] || null; saveImp(); if (IMP) render(); else back('home'); }
+function impToggle(k, v) { const it = IMP.items.find(i => i.key === k); if (it) impKeep(() => { it.on = v; it.ans = it.ans || 'man'; }); }
+function impCat(k, v) { const it = IMP.items.find(i => i.key === k); if (it) { it.cat = v; it.ans = it.ans || 'man'; saveImp(); } }
 const impKw = it => it.merchant.toLowerCase().replace(/^перевод:\s*/, '').trim();
 function impRule(kw, cat) { if (kw.length < 3) return; S.rules = S.rules || []; const r = S.rules.find(r => r.kw === kw); if (r) { Object.assign(r, { cat, u: Date.now() }); delete r.x; } else S.rules.push({ id: uid(), kw, cat, u: Date.now() }); }
 // The user's answer to one unclear operation; the same answer goes to the other open questions about the same payee.
@@ -284,32 +314,40 @@ function impAns(k, how, v) {
   const it = IMP.items.find(i => i.key === k); if (!it || (how === 'cat' && !v)) return;
   if (how === 'debt') { // a loan given or returned: not an expense, not income
     const who = (prompt(it.dir === 'in' ? 'Кто вернул долг?' : 'Кому дали в долг?', it.merchant.replace(/^(Перевод|От):\s*/, '')) || '').trim(); if (!who) return;
-    it.debt = who; it.q = false; it.on = true; it.cat = ''; const y = $('#main').scrollTop; render(); $('#main').scrollTop = y; return;
+    return impKeep(() => { it.debt = who; it.ans = 'debt'; it.q = false; it.on = true; it.cat = ''; });
   }
-  const kw = impKw(it), same = how === 'skip' || it.dup ? [it] : IMP.items.filter(i => i.q && !i.dup && i.dir === it.dir && impKw(i) === kw);
-  for (const i of same) { i.q = false; if (how === 'cat') { i.cat = v; i.guess = v; i.on = true; } else { i.on = false; if (how === 'own') i.own = true; } }
-  if (how !== 'skip' && !it.dup) { impRule(kw, how === 'own' ? 'own' : v); save(); }
-  const y = $('#main').scrollTop; render(); $('#main').scrollTop = y;
+  if (how === 'new') return impKeep(() => { it.nodup = true; classify(IMP); });
+  const kw = impKw(it), same = how === 'skip' ? [it] : IMP.items.filter(i => i.q && !i.have && !i.dup && i.dir === it.dir && impIn(IMP, i) && impKw(i) === kw);
+  for (const i of same) { i.q = false; i.ans = how; if (how === 'cat') { i.cat = v; i.guess = v; i.on = true; } else { i.on = false; if (how === 'own') i.own = true; } }
+  if (how !== 'skip') { impRule(kw, how === 'own' ? 'own' : v); save(); }
+  impKeep(() => { if (how !== 'skip') IMPS.forEach(classify); });
   if (same.length > 1) toast('Так же отвечено ещё на ' + (same.length - 1));
 }
 function impSub(k, how) {
   const it = IMP.items.find(i => i.key === k); if (!it || !it.sub) return;
-  if (how === 'no') { delete it.sub; it.cat = it.guess = ''; it.q = true; it.on = false; } else it.sub.ans = how;
-  const y = $('#main').scrollTop; render(); $('#main').scrollTop = y;
+  impKeep(() => { it.ans = 'sub'; if (how === 'no') { delete it.sub; it.sid = it.repl = ''; it.cat = it.guess = ''; it.q = true; it.on = false; } else { it.sub.ans = how; it.on = true; } });
 }
 function impSave() {
-  const list = impList().filter(i => i.on && !i.have), a = accMap.get(IMP.acc); if (!list.length) return toast('Ничего не выбрано');
+  const all = impList().filter(i => !i.have), left = all.filter(impOpen), list = all.filter(i => i.on && !impOpen(i)), a = accMap.get(IMP.acc), now = Date.now();
+  if (!list.length && left.length) return toast('Сначала ответьте на вопросы');
+  if (list.length && a.cur !== IMP.cur) return toast(`Выберите счёт в ${IMP.cur}`);
   if (list.some(i => !i.cat && !i.debt)) return toast('У каждой отмеченной операции должна быть категория');
-  S.rules = S.rules || [];
   let upd = 0;
-  for (const i of list) if (i.sub) { // the bank's charge replaces the record the app made from the subscription
-    const old = i.sub.tx && S.tx.find(t => t.id === i.sub.tx); if (old) { old.x = 1; old.u = Date.now(); }
-    const r = S.rec.find(r => r.id === i.sub.id); if (r && i.sub.ans === 'upd') { r.amt = i.sub.neu; r.u = Date.now(); upd++; }
-  }
   for (const i of list) {
-    if (i.debt) { S.tx.push({ id: i.key, t: i.dir === 'out' ? 'l' : 'r', who: i.debt, d: i.d, ts: Date.parse(i.d + 'T12:00'), acc: IMP.acc, amt: r2(i.amt), k: r2(conv(i.amt, a.cur, BASE)), note: i.merchant, src: IMP.bank, u: Date.now() }); continue; }
-    S.tx.push({ id: i.key, t: i.dir === 'out' ? 'e' : 'i', d: i.d, ts: Date.parse(i.d + 'T' + (/^\d\d:\d\d$/.test(i.time) ? i.time : '12:00')), acc: IMP.acc, amt: r2(i.amt), cat: i.cat, k: r2(conv(i.amt, a.cur, BASE)), note: i.merchant, ...(i.orig ? { orig: i.orig } : {}), src: IMP.bank, u: Date.now() });
-    if (i.cat !== i.guess) impRule(impKw(i), i.cat);
+    const old = i.repl && S.tx.find(t => t.id === i.repl); if (old) { old.x = 1; old.u = now; }
+    const r = i.sid && S.rec.find(r => r.id === i.sid && !r.x);
+    if (r && i.sub?.ans === 'upd') { r.amt = i.sub.neu; r.u = now; upd++; }
+    if (r && !old) { const d = dayN(r.next) - dayN(i.d); if (d >= 0 && d <= (r.every === 'week' ? 2 : 6)) { const rid = r.id + ':' + r.next; if (!S.tx.some(t => t.id === rid)) S.tx.push({ id: rid, t: 'e', d: r.next, acc: r.acc, amt: 0, x: 1, u: Math.max(now, Date.parse(r.next) + 1) }); r.next = nextDate(r.next, r.every, r.day); r.u = now; } } // charged a little early: do not write it again on its day
+    const base = { id: i.key, d: i.d, ts: Date.parse(i.d + 'T' + (/^\d\d:\d\d$/.test(i.time) ? i.time : '12:00')), acc: IMP.acc, amt: r2(i.amt), k: r2(conv(i.amt, a.cur, BASE)), note: i.merchant, src: IMP.bank, u: now };
+    if (i.debt) { S.tx.push({ ...base, t: i.dir === 'out' ? 'l' : 'r', who: i.debt }); continue; }
+    S.tx.push({ ...base, t: i.dir === 'out' ? 'e' : 'i', cat: i.cat, ...(i.orig ? { orig: i.orig } : {}), ...(r ? { sid: r.id } : {}) });
+    if (i.cat !== i.guess && !r) impRule(impKw(i), i.cat);
   }
-  save(); const n = list.length; IMP = null; view = 'ops'; month = today().slice(0, 7); render(); toast('Добавлено операций: ' + n + (upd ? ' · подписок обновлено: ' + upd : ''));
+  // refused or already recorded: leave a mark so that the next statement does not ask again
+  for (const i of all) if (!i.on && !impOpen(i) && !i.own) S.tx.push({ id: i.key, t: 'e', d: i.d, acc: IMP.acc, amt: 0, x: 1, u: now });
+  save(); flush(); const n = list.length, dates = list.map(i => i.d).sort(), msg = 'Добавлено операций: ' + n + (upd ? ' · подписок обновлено: ' + upd : '');
+  if (left.length) { IMP.items = left; saveImp(); render(); $('#main').scrollTop = 0; return toast(msg + ' · вопросов осталось: ' + left.length); }
+  IMPS = IMPS.filter(p => p !== IMP); IMP = IMPS[0] || null; saveImp();
+  if (IMP) { render(); $('#main').scrollTop = 0; } else { if (n) month = dates[n - 1].slice(0, 7); clearFilters(); go(n ? 'ops' : 'home'); }
+  toast(n ? msg : 'Выписка разобрана');
 }
