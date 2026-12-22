@@ -71,18 +71,21 @@ function amtOf(v) {
   return parseFloat(s) || 0;
 }
 function hash(s) { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); } return (h >>> 0).toString(16).padStart(8, '0'); }
-function keyed(bank, acct, items) { const seen = new Map(); for (const it of items) { const base = hash([bank, acct, it.d, it.time || '', it.dir, it.amt.toFixed(2), it.desc].join('|')), n = seen.get(base) || 0; seen.set(base, n + 1); it.key = 'imp:' + base + (n ? '-' + n : ''); } return items; }
-const isOwn = (text, own) => { const t = text.toLowerCase(); return own.some(n => n && t.includes(n)); };
+function keyed(bank, acct, items) { const seen = new Map(); for (const it of items) { const base = hash([bank, acct, it.d, it.ref || it.time || '', it.dir, it.amt.toFixed(2), it.desc].join('|')), n = seen.get(base) || 0; seen.set(base, n + 1); it.key = 'imp:' + base + (n ? '-' + n : ''); } return items; }
+// Whole names only: a relative whose surname differs by one ending is another person.
+const isOwn = (text, own) => { const t = text.toLowerCase(), L = /[a-zа-яё]/; return own.some(n => { for (let i = n ? t.indexOf(n) : -1; i >= 0; i = t.indexOf(n, i + 1)) if (!L.test(t[i - 1] || '') && !L.test(t[i + n.length] || '')) return true; return false; }); };
+const CASH_RE = /krgz(atm|pvn)|ВЫДАЧА СО СЧЕТА|QR АТМ|ОБНАЛИЧИВАНИ/i; // taking out cash is not spending
 
 function mbankMerchant(desc) {
   let m;
-  if (desc.includes('\\')) { const p = desc.split('\\').map(x => x.trim()).filter(x => /[A-Za-zА-Яа-я]/.test(x) && !/^[A-Z]?\d+$/.test(x)); if (p.length) return p[p.length - 1]; }
+  if (desc.includes('\\')) { const p = desc.split('\\').map(x => x.trim()).filter(x => /[A-Za-zА-Яа-я]/.test(x) && !/^[A-Z]{0,3}\d+$/.test(x)); if (p.length) return p[p.length - 1]; }
   if ((m = desc.match(/^QR\/"?([^"\/]+)"?\//))) return m[1].trim();
   if ((m = desc.match(/Оплата заказа в (.+?)\s+[0-9a-f]{8}-/i))) return m[1].trim();
   if ((m = desc.match(/Перевод по номеру телефона[^.]*\.\s*\d+\/\s*([^\/]+?)\s*\//))) return 'Перевод: ' + m[1];
   if ((m = desc.match(/Получатель:\s*(Оплата|Перевод) по QR\.\s*[^\/]+\/[^\/]+\/([^\/]+)\//))) return (m[1] === 'Перевод' ? 'Перевод: ' : '') + m[2].replace(/\.+$/, '').trim();
   if ((m = desc.match(/Получатель:\s*([^.]+)\./))) return m[1].trim();
   if (/CASH IN/i.test(desc)) return 'Пополнение';
+  if (/денежным конвертом/i.test(desc)) return 'Денежный конверт'; if (/^(Операции[^:]*:\s*)?Возврат перевода/i.test(desc)) return 'Возврат перевода';
   return desc.replace(/\s*Счет корреспондента.*$/, '').slice(0, 60);
 }
 function parseMbank(rows, own) {
@@ -150,23 +153,122 @@ function parseDemir(pages, own) {
       if ((m = desc.match(/,\s*([\d\s]*[.,]?\d*)\s*([A-Z]{3})\s*$/)) && m[2] !== cur && amtOf(m[1]) > 0) orig = { a: amtOf(m[1]), c: m[2] };
     } else merchant = (desc.replace(/\s*\|.*$/, '') || type).slice(0, 60);
     items.push({ d: `${d[3]}-${d[2]}-${d[1]}`, time, dir, amt: Math.abs(amt), desc: (type ? type + ': ' : '') + desc, merchant, orig,
-      own: /MBANK|E-?WALLET|между (своими )?счетами|Пополнение (счета|карты)/i.test(desc) || (!!who && isOwn(who, own)) });
+      own: (/^От: /.test(merchant) && !who) || /MBANK|E-? ?WALLET|между (своими )?счетами|Пополнение (счета|карты)/i.test(desc) || (!!who && isOwn(who, own)) });
   }
-  return { bank: 'Demir', cur, acct, items: keyed('demir', acct, items) };
+  return { bank: 'Demir', cur, acct, close: below('ИСХОДЯЩИЙ ОСТАТОК:') ? amtOf(below('ИСХОДЯЩИЙ ОСТАТОК:')) : undefined, items: keyed('demir', acct, items) };
+}
+/* ---------- .xlsx: a zip with XML tables inside ---------- */
+async function readXlsx(buf) {
+  const u = new Uint8Array(buf), dv = new DataView(u.buffer, u.byteOffset, u.byteLength), td = new TextDecoder(); let e = u.length - 22;
+  while (e >= 0 && dv.getUint32(e, true) !== 0x06054b50) e--; if (e < 0) throw new Error('это не файл Excel .xlsx');
+  const files = new Map(); for (let i = 0, n = dv.getUint16(e + 10, true), p = dv.getUint32(e + 16, true); i < n; i++) {
+    const m = dv.getUint16(p + 10, true), cs = dv.getUint32(p + 20, true), nl = dv.getUint16(p + 28, true), lo = dv.getUint32(p + 42, true), ds = lo + 30 + dv.getUint16(lo + 26, true) + dv.getUint16(lo + 28, true);
+    files.set(td.decode(u.subarray(p + 46, p + 46 + nl)), { m, raw: u.subarray(ds, ds + cs) }); p += 46 + nl + dv.getUint16(p + 30, true) + dv.getUint16(p + 32, true);
+  }
+  const get = async name => { const f = files.get(name); if (!f) return ''; return f.m === 8 ? new Response(new Blob([f.raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text() : td.decode(f.raw); };
+  const dec = s => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(+d)).replace(/&#x([0-9a-f]+);/gi, (_, d) => String.fromCodePoint(parseInt(d, 16))).replace(/&amp;/g, '&');
+  const texts = x => [...x.matchAll(/<(?:\w+:)?t(?:\s[^>]*)?>([\s\S]*?)<\/(?:\w+:)?t>/g)].map(m => dec(m[1])).join('');
+  const ss = [...(await get('xl/sharedStrings.xml')).matchAll(/<(?:\w+:)?si>([\s\S]*?)<\/(?:\w+:)?si>/g)].map(m => texts(m[1]));
+  const first = [...files.keys()].filter(k => /^xl\/worksheets\/sheet\d+\.xml$/.test(k)).sort((a, b) => a.match(/\d+/)[0] - b.match(/\d+/)[0])[0]; if (!first) throw new Error('в файле нет таблицы');
+  const colN = r => { let n = 0; for (const c of r) n = n * 26 + c.charCodeAt(0) - 64; return n - 1; }, rows = [];
+  for (const r of (await get(first)).matchAll(/<(?:\w+:)?row[^>]*>([\s\S]*?)<\/(?:\w+:)?row>/g)) {
+    const row = []; for (const c of r[1].matchAll(/<(?:\w+:)?c\s([^>]*?)(?:\/>|>([\s\S]*?)<\/(?:\w+:)?c>)/g)) {
+      const ref = (c[1].match(/r="([A-Z]+)\d+"/) || [])[1], t = (c[1].match(/t="(\w+)"/) || [])[1], b = c[2] || '', v = (b.match(/<(?:\w+:)?v[^>]*>([\s\S]*?)<\/(?:\w+:)?v>/) || [])[1];
+      row[ref ? colN(ref) : row.length] = t === 's' ? ss[+v] : t === 'inlineStr' ? texts(b) : v == null ? '' : dec(v);
+    } rows.push(Array.from(row, x => (x || '').replace(/\s+/g, ' ').trim()));
+  }
+  return rows;
+}
+// Which bank does this table belong to? Returns a list: one statement per currency.
+function parseTable(rows, own) {
+  if (rows.some(r => r.some(c => /^Operation #/.test(c)))) return [parseKicb(rows, own)];
+  if (rows.some(r => r.includes('Payout method') && r.includes('Running balance'))) return parsePayoneer(rows, own);
+  if (rows.some(r => r.includes('TransferWise ID'))) return parseWise(rows, own);
+  throw new Error('не узнал банк. Подходят выписки KICB, Payoneer и Wise');
+}
+function parseKicb(rows, own) {
+  const flat = rows.map(r => r.filter(Boolean)), after = re => (flat.find(r => re.test(r[0] || '')) || [])[1] || '', cur = after(/^Валюта/) || 'KGS', acct = after(/^Номер сч/), h = rows.findIndex(r => r.some(x => /^Operation #/.test(x))), items = [];
+  for (const r of flat.slice(h + 1)) {
+    const v = (r[1] || '').match(/^(\d\d)\.(\d\d)\.(\d{4})/), a = +r.at(-2); if (!v || r.length < 5 || !a) continue;
+    const type = r.length > 5 ? r[2] : '', desc = r.slice(r.length > 5 ? 3 : 2, -2).join(' '), tr = desc.match(/TRN_TIME[: ]\s*(\d\d)[-.](\d\d)[-.](\d{2,4})(?: (\d\d:\d\d))?/), time = tr?.[4] && tr[4] !== '00:00' ? tr[4] : '';
+    let merchant, card = false, person = '', m;
+    if ((m = desc.match(/(?:POS payment|Refund|payment|Withdrawal|Cash)[^(]*? at\s+(.+?)\s*(?:\([^)]*\))?\s*BY_CARD/i))) { card = true; merchant = m[1].replace(/\s*-\s*\d+REF$/i, ''); }
+    else if ((m = desc.match(/Платеж через i-bank:\s*"?([^",]+)"?,\s*Л\/с:\s*(\S+?),\s*(.+?),?\s*(?:,null\s*)?TRN_TIME/i))) { person = m[3].replace(/[\s,]+$/, ''); merchant = m[1] === 'ELQR' ? 'Перевод: ' + person : m[1] + ' ' + person; }
+    else if ((m = desc.match(/Sender:'([^']+)'/))) { person = m[1]; merchant = 'От: ' + person; }
+    else { person = type; const p = type.split('/').map(x => x.trim()).filter(x => /[a-zа-яё]{3}/i.test(x) && !/^(KGS|USD|EUR)?\s*(curr?\.?\s*acc\.?|card acc)?$/i.test(x)); merchant = (p[0] || desc).slice(0, 60); }
+    items.push({ d: tr ? `${tr[3].length === 2 ? '20' + tr[3] : tr[3]}-${tr[2]}-${tr[1]}` : `${v[3]}-${v[2]}-${v[1]}`, time, ref: r[0], dir: a < 0 ? 'out' : 'in', amt: Math.abs(a), desc: (type && !/^\d+$/.test(type) ? type + ': ' : '') + desc, merchant,
+      ...(/Обмен валют/i.test(desc) ? { fx: amtOf((desc.match(/по курсу\s*([\d.,]+)/i) || [])[1] || '') || undefined } : {}), own: !card && (/Обмен валют/i.test(desc) || isOwn(person + ' ' + merchant, own)) });
+  }
+  if (!items.length) throw new Error('в выписке нет операций');
+  const close = after(/^Исходящий остаток/); return { bank: 'KICB', cur, acct, close: close === '' ? undefined : +close, items: keyed('kicb', acct, items) };
+}
+const byCur = (bank, acct, all, close = {}) => { const g = new Map(); for (const i of all) (g.get(i.cur) || g.set(i.cur, []).get(i.cur)).push(i); if (!g.size) throw new Error('в выписке нет операций'); return [...g].map(([cur, items]) => ({ bank, cur, acct, close: close[cur], items: keyed(bank.toLowerCase(), acct, items) })).sort((a, b) => b.items.length - a.items.length); };
+function parsePayoneer(rows, own) {
+  const h = rows.findIndex(r => r.includes('Payout method')), col = n => rows[h].indexOf(n), c = { cur: col('Currency'), d: col('Transaction date'), t: col('Transaction time'), in: col('Credit amount'), out: col('Debit amount'), st: col('Status'), ds: col('Description'), bal: col('Running balance') }, all = [], close = {};
+  for (const r of rows.slice(h + 1)) {
+    const m = (r[c.d] || '').match(/^(\d\d)-(\d\d)-(\d{4})/), a = amtOf(r[c.in] || 0) + amtOf(r[c.out] || 0); if (!m || !a || /cancel|declin|fail/i.test(r[c.st] || '')) continue;
+    const desc = r[c.ds] || '', p = desc.match(/^Payment (?:to|from) (.+)$/i), k = desc.match(/^Card charge \((.+)\)$/i);
+    if (!((r[c.cur] || 'USD') in close)) close[r[c.cur] || 'USD'] = amtOf(r[c.bal] || 0); all.push({ cur: r[c.cur] || 'USD', d: `${m[3]}-${m[1]}-${m[2]}`, time: (r[c.t] || '').slice(0, 5), dir: a < 0 ? 'out' : 'in', amt: Math.abs(a), desc, merchant: k ? k[1] : p ? (a < 0 ? 'Перевод: ' : 'От: ') + p[1] : desc.slice(0, 60), own: /^Withdrawal/i.test(desc) || (!!p && isOwn(p[1], own)) });
+  }
+  return byCur('Payoneer', 'usd', all, close); // the newest row comes first
+}
+function parseWise(rows, own) {
+  const h = rows.findIndex(r => r.includes('TransferWise ID')), H = rows[h], f = (r, n) => r[H.indexOf(n)] || '', body = rows.slice(h + 1).filter(r => f(r, 'Date')), all = [];
+  // Excel reads 09-12 as 12 September and leaves 16-12 as text, so in such a file the day and the month of real dates are swapped.
+  const ser = body.map(r => f(r, 'Date')).filter(x => /^\d{5}(\.\d+)?$/.test(x)).map(x => new Date((+x - 25569) * 864e5).toISOString().slice(0, 10)), swap = ser.length > 0 && ser.every(d => +d.slice(8) <= 12);
+  for (const r of body) {
+    const s = f(r, 'Date'), m = s.match(/^(\d\d)-(\d\d)-(\d{4})/), a = +f(r, 'Amount'); let d = m ? `${m[3]}-${m[2]}-${m[1]}` : ''; if (!d && /^\d{5}/.test(s)) { d = new Date((+s - 25569) * 864e5).toISOString().slice(0, 10); if (swap) d = d.slice(0, 5) + d.slice(8) + '-' + d.slice(5, 7); }
+    if (!d || !a) continue; const desc = f(r, 'Description'), who = a < 0 ? f(r, 'Payee Name') : f(r, 'Payer Name'), shop = f(r, 'Merchant'), fee = /^FEE-/.test(f(r, 'TransferWise ID'));
+    all.push({ cur: f(r, 'Currency') || 'USD', d, time: (f(r, 'Date Time').match(/ (\d\d:\d\d)/) || [])[1] || '', ref: f(r, 'TransferWise ID'), dir: a < 0 ? 'out' : 'in', amt: Math.abs(a), desc, merchant: fee ? 'Комиссия Wise' : shop || (who ? (a < 0 ? 'Перевод: ' : 'От: ') + who : desc.slice(0, 60)), own: !fee && !shop && (/^(Converted|Moved)/i.test(desc) || isOwn(who, own)) });
+  }
+  const close = {}; for (const r of body) { const cu = f(r, 'Currency') || 'USD'; if (!(cu in close) && f(r, 'Running Balance') !== '') close[cu] = +f(r, 'Running Balance'); }
+  return byCur('Wise', 'wise', all, close);
+}
+/* MBank statement in PDF. pages = [[{x, y, w, s}]], the same pieces as for Demir. */
+function parseMbankPdf(pages, own) {
+  const lines = []; for (const pg of pages) { const L = []; for (const i of pg.slice().sort((a, b) => b.y - a.y || a.x - b.x)) { const l = L.find(q => Math.abs(q.y - i.y) <= 2); if (l) l.p.push(i); else L.push({ y: i.y, p: [i] }); } for (const l of L) lines.push(l.p.sort((a, b) => a.x - b.x).map(i => ({ x: i.x, s: i.s.trim() }))); }
+  const acct = (lines.flat().map(i => i.s.match(/по счету №\s*(\d+)/)).find(Boolean) || [])[1] || '', items = []; let cur = null;
+  for (const p of lines) {
+    const m = p[0].x < 62 && p[0].s.match(/^(\d\d)\.(\d\d)\.(\d{4})(?: (\d\d:\d\d))?$/), text = p.map(i => i.s).join(' ');
+    if (m) { const a = p.find(i => i.x >= 440 && /^[+-]/.test(i.s)); cur = null; if (!a) continue; const v = amtOf(a.s); if (!v) continue; cur = { d: `${m[3]}-${m[2]}-${m[1]}`, time: m[4] || '', dir: v < 0 ? 'out' : 'in', amt: Math.abs(v), type: p.filter(i => i !== p[0] && i !== a).map(i => i.s).join(' ').replace(/:$/, ''), desc: '' }; items.push(cur); continue; }
+    if (/^Всего (списаний|пополнений)/.test(text)) { cur = null; continue; }
+    if (cur && p[0].x >= 130 && !/^Дата операции/.test(text)) cur.desc += (cur.desc ? ' ' : '') + text;
+  }
+  if (!items.length) throw new Error('не нашёл операций в выписке МБанка');
+  for (const i of items) {
+    i.merchant = /^Операции по карте/.test(i.type) && /Возврат после корректировки/i.test(i.desc) ? 'Возврат 1 %' : mbankMerchant(i.desc); if (/^Перевод/.test(i.type) && !/^(Перевод|От)/.test(i.merchant) && !/visa|mastercard/i.test(i.merchant)) i.merchant = 'Перевод: ' + i.merchant;
+    i.own = /Cash-?in|между своими/i.test(i.type) || /CASH IN|DEMIRBANK|КЭШИН|Пополнение депозита|Перевод между (своими )?счетами/i.test(i.desc) || (!/^Операции по карте/.test(i.type) && isOwn(i.merchant, own)); if (i.dir === 'in' && !i.own && !/^(От|Возврат|Денежный)/.test(i.merchant) && !(/^Операции по карте/.test(i.type) && /(^|\\)\d{3}\\/.test(i.desc))) i.merchant = 'От: ' + i.merchant.replace(/^Перевод:\s*/, ''); i.desc = i.type + ': ' + i.desc; delete i.type;
+  }
+  const flat = pages[0], lab = flat.find(i => /^Баланс на конец/.test(i.s.trim())), val = lab && flat.filter(i => Math.abs(i.x - lab.x) < 6 && i.y < lab.y && lab.y - i.y < 45 && /^-?[\d ,.\s]+(KGS|сом)?$/i.test(i.s.trim()) && /\d/.test(i.s)).sort((a, b) => b.y - a.y)[0];
+  return { bank: 'MBank', cur: 'KGS', acct, close: val ? amtOf(val.s.replace(/[^\d ,.-]/g, '')) : undefined, items: keyed('mbank', acct, items) };
+}
+const parsePdf = (pages, own) => pages[0]?.some(i => /Выписка по счету №/.test(i.s)) ? parseMbankPdf(pages, own) : parseDemir(pages, own);
+// Clean-up common to every bank: cash is not spending, a returned payment cancels the charge, 1 % cashback lowers its purchase.
+function tidy(st) {
+  const day = d => Date.parse(d) / 864e5, L = st.items, drop = new Set(), key = s => s.toLowerCase().replace(/[^a-zа-яё0-9]/g, '').slice(0, 5);
+  for (const i of L) if (CASH_RE.test(i.merchant + ' ' + i.desc)) i.own = i.cash = true;
+  // MBank prints «Возврат после корректировки платежа» but gives no money: only without these rows do its opening and closing balances agree.
+  for (const p of L) if (/Возврат после корректировки/i.test(p.desc)) drop.add(p);
+  // A refund by the shop: the whole sum cancels the purchase, a part lowers it. A foreign one comes back at another rate and without the shop's name.
+  for (const p of L) if (p.dir === 'in' && !p.own && !drop.has(p) && !/^(От|Перевод)/.test(p.merchant)) {
+    const rev = /^Reversal of international/i.test(p.merchant), c = L.filter(x => x.dir === 'out' && !x.own && !drop.has(x) && day(p.d) - day(x.d) >= 0 && day(p.d) - day(x.d) <= (rev ? 14 : 45) && (rev ? x.orig && x.amt >= p.amt * .985 && x.amt <= p.amt * 1.045 : (Math.abs(x.amt - p.amt) < .011 ? key(x.merchant) === key(p.merchant) : x.merchant === p.merchant && x.amt > p.amt))).sort((x, y) => (Math.abs(y.amt - p.amt) < .011) - (Math.abs(x.amt - p.amt) < .011) || day(y.d) - day(x.d));
+    const b = c[0]; if (!b) continue; drop.add(p); const left = Math.round((b.amt - p.amt) * 100) / 100; if (left < .02) drop.add(b); else { b.back = p.amt; b.amt = left; }
+  }
+  st.items = L.filter(i => !drop.has(i)); return st;
 }
 
 /* ---------- category guessing ---------- */
 const GUESS = [
-  [/yandex\.?go scooter|scooter|самокат/i, ['Scooter']], [/glovo|yandex eda|dodo|kfc|burger|pizza|пицц|кафе|cafe|coffee|кофе|restaurant|ресторан/i, ['Fast food', 'Restaurant']],
+  [/yandex\.?go scooter|scooter|самокат/i, ['Scooter']], [/glovo|yandex eda|яндекс\.?\s?еда|dodo|kfc|burger|pizza|пицц|кафе|cafe|coffee|кофе|restaurant|ресторан/i, ['Fast food', 'Restaurant']],
   [/yandex\.?\s?go|taxi|такси|namba/i, ['Taxi']], [/wildberries|taobao|ozon|aliexpress|lalafo/i, ['Shopping']],
   [/globus|vkus market|narodn|народный|frunze|фрунзе|market|маркет|konbini|shoro|азия|tokoch/i, ['Groceries']], [/apteka|аптека|pharm/i, ['Pills', 'Health']],
   [/avtomoyka|автомойк|парковк|parking|азс|gazprom/i, ['Car']], [/megacom|мегаком|beeline|nur telecom/i, ['Mobile']], [/saima|aknet|megaline|интернет/i, ['Internet']],
-  [/airbnb|booking|agoda|hotel|отель/i, ['Vacation']], [/wingie|pegasus|airlines|aviasales|turkish air|ajet/i, ['Airplane']], [/upwork/i, ['YouTube Video Editing', 'Fees']],
+  [/e-visa|viator|getyourguide|airbnb|booking|agoda|hotel|отель/i, ['Vacation']], [/kiwi\.com|mtravel|wingie|pegasus|airlines|aviasales|turkish air|ajet/i, ['Airplane']], [/upwork/i, ['YouTube Video Editing', 'Fees']],
   [/mykid|детский сад|kindergarten/i, ['Kindergarten']], [/бытовая химия/i, ['Washing and cleaning']], [/gym|fitness|hevy/i, ['Sport']],
   [/adobe|topaz|cloudflare|workspace|higgsfield|elevenlabs|artlist|vidiq|trello|openai|chatgpt|spotify|google|canva|envato|capcut|anthropic|claude/i, ['Software']], [/комисси/i, ['Fees']]
 ];
 
-if (typeof module !== 'undefined') module.exports = { readBiff, parseMbank, parseXml, parseDemir, amtOf, GUESS, OWN_DEFAULT };
+if (typeof module !== 'undefined') module.exports = { readBiff, parseMbank, parseXml, parseDemir, parseTable, parsePdf, readXlsx, tidy, isOwn, amtOf, GUESS, OWN_DEFAULT };
 
 /* ---------- import screen (browser only; uses the app's globals) ---------- */
 const SERVICE_RE = GUESS.find(g => g[1][0] === 'Software')[0];
@@ -181,9 +283,10 @@ async function onStmtFile(f) {
     let st;
     if (name.endsWith('.xml')) st = parseXml(await f.text(), own);
     else if (name.endsWith('.xls')) st = [parseMbank(readBiff(await f.arrayBuffer()), own)];
-    else if (name.endsWith('.pdf')) { toast('Читаю PDF…'); st = [parseDemir(await readPdf(await f.arrayBuffer()), own)]; }
-    else return toast('Подходят файлы .xls, .pdf и .xml');
-    st.slice().reverse().forEach(prepImport); go('imp');
+    else if (name.endsWith('.pdf')) { toast('Читаю PDF…'); st = [parsePdf(await readPdf(await f.arrayBuffer()), own)]; }
+    else if (name.endsWith('.xlsx')) st = parseTable(await readXlsx(await f.arrayBuffer()), own);
+    else return toast('Подходят файлы .pdf, .xls, .xlsx и .xml');
+    st.forEach(tidy); st.slice().reverse().forEach(prepImport); go('imp');
   } catch (e) { toast('Не удалось прочитать выписку: ' + e.message); }
 }
 // Text pieces with positions from a PDF. pdf.js is loaded only when a PDF is picked.
@@ -196,15 +299,20 @@ async function readPdf(buf) {
 const dayN = d => Date.parse(d) / 864e5;
 function prepImport(st) {
   reindex();
-  const accs = live(S.accounts).sort(byOrder), acc = accs.find(a => a.cur === st.cur) || accs[0];
+  const accs = shownAccs().filter(a => !a.dep), acc = accs.find(a => a.cur === st.cur) || accs[0]; realFrom(st);
   // The 1Money history (numeric ids) is taken as complete up to its last day; everything after it comes from the statement.
   // Own entries and subscriptions must not move this date, or earlier bank operations would be hidden.
   const last = S.tx.reduce((m, t) => !t.x && /^\d+$/.test(t.id) && t.d > m && t.d <= today() ? t.d : m, '');
   const same = p => p.bank === st.bank && p.cur === st.cur && p.acct === st.acct, prev = IMPS.find(same), was = new Map((prev?.items || []).map(i => [i.key, i]));
   const keys = new Set(st.items.map(i => i.key));
   const items = [...st.items.map(i => was.get(i.key)?.ans || was.get(i.key)?.nodup ? was.get(i.key) : i), ...(prev?.items || []).filter(i => !keys.has(i.key))];
-  IMP = { bank: st.bank, cur: st.cur, acct: st.acct, items, acc: prev && accMap.has(prev.acc) ? prev.acc : acc.id, from: last ? iso(new Date(Date.parse(last + 'T12:00') + 864e5)) : '' };
+  IMP = { bank: st.bank, cur: st.cur, acct: st.acct, items, acc: prev && accMap.has(prev.acc) ? prev.acc : acc.id, from: S.settings.bankTill || (last ? iso(new Date(Date.parse(last + 'T12:00') + 864e5)) : '') };
   IMPS = [IMP, ...IMPS.filter(p => !same(p))]; classify(IMP); saveImp();
+}
+// The closing balance of the statement goes to the check, if this bank account is listed there.
+function realFrom(st) {
+  const l = S.settings.real?.list, a = st.bank + ':' + st.acct, d = st.items.reduce((m, i) => i.d > m ? i.d : m, ''), x = l?.find(q => q.a === a && q.c === st.cur); if (!x || st.close == null || d < x.d || d === x.d && x.s !== d) return; // a balance typed by hand on that day is newer
+  setS('real', { list: l.map(q => q === x ? { ...x, v: st.close, d, s: d } : q) });
 }
 // Decide what every operation is. Operations the user already answered (ans) stay as they are.
 function classify(P) {
@@ -213,52 +321,67 @@ function classify(P) {
   const pool = S.tx.filter(t => !t.x && t.t !== 'x' && accMap.has(t.acc) && !t.id.startsWith('imp:') && (!P.from || t.d >= iso(new Date(Date.parse(P.from + 'T12:00') - 7 * 864e5)))).map(t => ({ t, c: accMap.get(t.acc).cur, n: dayN(t.d), used: false }));
   const expCats = live(S.cats).filter(c => c.type === 'exp');
   const byName = (list, names) => { for (const n of names) { const c = list.find(c => c.name.trim().toLowerCase() === n.toLowerCase()); if (c) return c.id; } return ''; };
-  const words = new Map(); // word in past notes -> category counts
-  for (const t of S.tx) { if (t.x || t.t !== 'e' || !t.note) continue; for (const w of t.note.toLowerCase().split(/[^a-zа-яё0-9]+/i)) if (w.length >= 4) { const m = words.get(w) || words.set(w, new Map()).get(w); m.set(t.cat, (m.get(t.cat) || 0) + 1); } }
-  const okCat = id => catMap.has(id) && !catMap.get(id).x;
+  const words = new Map(), names = new Map(), nameKey = s => s.toLowerCase().replace(/^перевод:\s*/, '').replace(/[^a-zа-яё0-9]+/gi, ' ').trim(), debtors = debts().filter(p => Object.values(p.net).some(v => Math.abs(v) > .004)).map(p => p.name.toLowerCase().split(/\s+/)[0]).filter(w => w.length > 3);
+  const toDebtor = it => debtors.includes(nameKey(it.merchant).split(' ')[0]), GEN = new Set(['осоо', 'osoo', 'ооо', 'llc', 'mpay', 'bank', 'через', 'город', 'городок', 'перевод', 'оплата', 'покупка', 'магазин', 'платеж', 'сервис', 'центр', 'shop', 'store', 'online', 'global', 'paypal', 'bishkek', 'бишкек']);
+  const pure = (m, min, share) => { let tot = 0, b = null; for (const n of m.values()) tot += n; for (const [c, n] of m) if (n >= min && n / tot >= share && okCat(c) && (!b || n > b.n)) b = { c, n, p: n / tot }; return b; };
+  for (const t of S.tx) { if (t.x || t.t !== 'e' || !t.note) continue; if (t.id.startsWith('imp:') && t.cat !== S.settings.small?.cat) { const k = nameKey(t.note), m = names.get(k) || names.set(k, new Map()).get(k); m.set(t.cat, (m.get(t.cat) || 0) + 1); } for (const w of t.note.toLowerCase().split(/[^a-zа-яё0-9]+/i)) if (w.length >= 3 && !/^\d+$/.test(w)) { const m = words.get(w) || words.set(w, new Map()).get(w); m.set(t.cat, (m.get(t.cat) || 0) + 1); } }
+  const okCat = id => catMap.has(id) && !catMap.get(id).x && !catMap.get(id).h;
+  const RULES = live(S.rules || []).slice().sort((a, b) => (b.lo != null) - (a.lo != null) || b.kw.length - a.kw.length), topOf = id => catMap.get(id)?.parent || id;
   const guess = it => {
     const text = (it.merchant + ' ' + it.desc).toLowerCase();
-    for (const r of live(S.rules || [])) if (text.includes(r.kw) && (r.cat === 'own' || (okCat(r.cat) && (catMap.get(r.cat).type === 'exp') === (it.dir === 'out')))) return r.cat;
+    for (const r of RULES) if (text.includes(r.kw) && inBand(r, it) && (r.cat === 'own' || (okCat(r.cat) && (catMap.get(r.cat).type === 'exp') === (it.dir === 'out')))) return r.cat;
     if (it.dir === 'in') return '';
-    let best = '', bn = 1; for (const w of it.merchant.toLowerCase().split(/[^a-zа-яё0-9]+/i)) { const m = words.get(w); if (m) { let tot = 0; for (const n of m.values()) tot += n; for (const [c, n] of m) if (n > bn && n >= 3 && n / tot >= 0.6 && okCat(c)) { best = c; bn = n; } } }
-    if (best) return best;
+    const person = /^Перевод:/.test(it.merchant), whole = names.get(nameKey(it.merchant)), w0 = whole && pure(whole, 1, .6); if (w0) return w0.c;
+    if (person && toDebtor(it)) return ''; // the owner may be lending more: ask
+    let best = null; if (!person) for (const w of it.merchant.toLowerCase().split(/[^a-zа-яё0-9]+/i)) { const m = !GEN.has(w) && words.get(w), b = m && pure(m, 3, .7); if (b && (!best || b.p > best.p + .001 || Math.abs(b.p - best.p) <= .001 && b.n > best.n)) best = b; }
+    if (best) return best.c;
     for (const [re, names] of GUESS) if (re.test(text)) { const id = byName(expCats, names); if (id) return id; }
     return '';
   };
   // Which subscription is this charge? The names must share a word; a charge the app already wrote nearby wins, then the closest amount.
-  const STOPW = new Set(['subscription', 'plan', 'account', 'updated', 'price', 'second', 'приложение', 'аккаунт', 'подписка']);
-  const recs = live(S.rec).filter(r => r.active && accMap.has(r.acc) && r.amt > 0).map(r => ({ r, w: r.name.toLowerCase().split(/[^a-zа-яё0-9]+/i).filter(w => w.length >= 4 && !STOPW.has(w)) }));
+  const STOPW = new Set(['subscription', 'plan', 'account', 'updated', 'price', 'second', 'приложение', 'аккаунт', 'подписка', 'для', 'год', 'the', 'app', 'com']);
+  const recs = live(S.rec).filter(r => r.active && accMap.has(r.acc) && r.amt > 0).map(r => ({ r, w: r.name.toLowerCase().split(/[^a-zа-яё0-9]+/i).filter(w => w.length >= 3 && !/^\d+$/.test(w) && !STOPW.has(w)) }));
   const nearest = (n, f) => pool.filter(p => !p.used && f(p)).sort((a, b) => Math.abs(a.n - n) - Math.abs(b.n - n))[0];
   const span = r => r.every === 'week' ? 2 : 6;
   const subMatch = (it, n) => {
     const text = (it.merchant + ' ' + it.desc).toLowerCase(), c = [];
     for (const { r, w } of recs) {
-      const sc = w.filter(x => text.includes(x)).length; if (!sc) continue;
+      const hits = w.filter(x => text.includes(x)), sc = hits.length; if (!sc || sc === 1 && hits[0] === 'google' && w.length > 1 || r.every === 'year' && Math.abs(dayN(r.next) - n) > 40) continue;
       const rc = accMap.get(r.acc).cur, exact = (it.orig && it.orig.c === rc) || P.cur === rc, neu = it.orig && it.orig.c === rc ? it.orig.a : r2(conv(it.amt, P.cur, rc));
       const old = nearest(n, p => p.t.t === 'e' && Math.abs(p.n - n) <= span(r) && (p.t.rid === r.id || (p.t.note || '').trim().toLowerCase() === r.name.toLowerCase()));
+      if (!old && neu < r.amt * .4) continue;
       c.push({ r, sc, neu, diff: Math.abs(neu - r.amt) / r.amt, exact, rc, old });
     }
-    return c.sort((a, b) => b.sc - a.sc || !!b.old - !!a.old || a.diff - b.diff)[0];
+    return c.sort((a, b) => b.sc - a.sc || (b.diff < .03) - (a.diff < .03) || !!b.old - !!a.old || a.diff - b.diff)[0];
   };
+  // money that only moves: an exchange at the bank, a deposit top-up. o: the other account, amt: the sum in its currency.
+  const shown = shownAccs(), usd = shown.find(a => a.cur === 'USD' && !a.dep), depo = shown.filter(a => a.dep && a.cur === P.cur);
+  const moveOf = it => it.fx && P.cur === BASE && usd ? { o: usd.id, amt: r2(it.amt / it.fx) } : it.dir === 'out' && /Пополнение депозита/i.test(it.desc) && depo.length === 1 ? { o: depo[0].id, amt: it.amt } : null;
+  const moved = S.tx.filter(t => !t.x && t.t === 'x' && !t.id.startsWith('imp:')).map(t => ({ t, n: dayN(t.d) })), small = S.settings.small, inBand = (r, it) => r.lo == null || it.dir === 'out' && it.amt >= r.lo && it.amt <= r.hi;
   const eq = (a, b) => Math.abs(a - b) < 0.011, near = (a, b, p) => Math.abs(a - b) <= p * Math.max(a, b);
   for (const it of P.items) {
     it.have = have.has(it.key); if (it.ans || it.have || (P.from && it.d < P.from)) continue;
-    const n = dayN(it.d), tt = it.dir === 'out' ? 'elp' : 'irb'; it.dup = it.auto = false; it.dupOf = it.repl = it.sid = ''; delete it.sub;
+    const n = dayN(it.d), tt = it.dir === 'out' ? 'elp' : 'irb'; it.dup = it.auto = false; it.dupOf = it.repl = it.sid = ''; delete it.sub; delete it.move;
+    const mvd = moveOf(it); if (mvd) { const s = moved.find(q => !q.used && Math.abs(q.n - n) <= 3 && [q.t.amt, q.t.toAmt].some(v => Math.abs(v - it.amt) <= it.amt * .01)); if (s) s.used = true; Object.assign(it, { move: mvd, own: false, q: false, cat: '', auto: !!s, on: !s }); continue; }
     const find = f => nearest(n, p => tt.includes(p.t.t) && Math.abs(p.n - n) <= 2 && f(p));
     const hit = it.nodup ? null : find(p => (p.c === P.cur && eq(p.t.amt, it.amt)) || (it.orig && ((p.c === it.orig.c && eq(p.t.amt, it.orig.a)) || (p.t.orig && p.t.orig.c === it.orig.c && eq(p.t.orig.a, it.orig.a)))));
     const sm = it.dir === 'out' && !hit ? subMatch(it, n) : null;
     // the same purchase entered by hand in another currency: the amounts are only close, so ask
     const like = hit || sm || it.nodup ? null : find(p => (p.c === P.cur && p.t.orig && near(p.t.amt, it.amt, 0.04)) || (p.c !== P.cur && Math.abs(p.n - n) <= 1 && near(conv(p.t.amt, p.c, P.cur), it.amt, 0.015)));
+    const split = !hit && !it.nodup && it.dir === 'out' && /upwork/i.test(it.merchant) ? [...new Set(pool.filter(p => !p.used && p.t.src === 'Upwork' && p.c === P.cur && Math.abs(p.n - n) <= 4).map(p => p.n))].map(k => pool.filter(p => !p.used && p.t.src === 'Upwork' && p.c === P.cur && p.n === k)).find(a => a.length > 1 && eq(a.reduce((s, p) => s + p.t.amt, 0), it.amt)) : null;
+    if (split) { for (const p of split) p.used = true; Object.assign(it, { auto: true, own: false, q: false, on: false, cat: split[0].t.cat, guess: split[0].t.cat }); continue; }
     const m = hit || like;
-    if (m) { m.used = true; if (hit && m.t.rid) { it.auto = true; it.sid = m.t.rid; } else { it.dup = true; it.dupOf = [catName(m.t.cat), m.t.note, money(m.t.amt, m.c), dm(m.t.d)].filter(Boolean).join(', '); } }
-    const g = guess(it); if (g === 'own') it.own = true;
-    it.cat = g && g !== 'own' ? g : ''; it.guess = it.cat;
+    if (m) { m.used = true; if (hit && m.t.rid) { it.auto = true; it.sid = m.t.rid; } else if (hit && m.c === P.cur && Math.abs(m.n - n) <= 1 && it.amt >= 1000) it.auto = true; else { it.dup = true; it.dupOf = [catName(m.t.cat), m.t.note, money(m.t.amt, m.c), dm(m.t.d)].filter(Boolean).join(', '); } }
+    const g = guess(it); if (g === 'own') it.own = true; else if (it.own && live(S.rules || []).some(r => r.lo != null && r.cat === g && inBand(r, it))) it.own = false;
+    it.cat = g && g !== 'own' ? g : ''; it.guess = it.cat; if (it.dup && hit && it.cat && m.t.cat && topOf(m.t.cat) === topOf(it.cat)) { it.dup = false; it.auto = true; }
     if (sm) {
       if (sm.old) sm.old.used = true;
       it.own = false; it.sid = sm.r.id; const oc = sm.old?.t.cat; it.cat = it.guess = okCat(oc) ? oc : okCat(sm.r.cat) ? sm.r.cat : it.cat;
       if (sm.diff > (sm.exact ? 0.02 : 0.08)) it.sub = { id: sm.r.id, name: sm.r.name, was: sm.r.amt, neu: sm.neu, cur: sm.rc, exact: sm.exact };
       it.repl = sm.old ? sm.old.t.id : ''; // the bank's charge takes the place of the app's own record
     }
+    if (it.dir === 'in' && it.cat && !it.dup && !it.auto && !it.nodup) { const w = pool.filter(p => !p.used && p.t.t === 'i' && p.t.cat === it.cat && Math.abs(p.n - n) <= 31 && near(conv(p.t.amt, p.c, P.cur), it.amt, .08)).sort((a, b) => Math.abs(a.n - n) - Math.abs(b.n - n))[0]; if (w && w.c === P.cur && eq(w.t.amt, it.amt)) { w.used = true; it.auto = true; } else if (w) { w.used = true; it.dup = true; it.dupOf = [catName(w.t.cat), w.t.note, money(w.t.amt, w.c), dm(w.t.d)].filter(Boolean).join(', '); } }
+    if (!it.cat && !it.own && !it.dup && !it.sub && it.dir === 'out' && !toDebtor(it) && small && okCat(small.cat) && conv(it.amt, P.cur, BASE) <= small.max) it.cat = it.guess = small.cat;
     it.q = !it.own && !it.auto && !it.sub && (it.dup || !it.cat); // unclear: ask the user
     it.on = !it.own && !it.q && !it.auto && !it.sub;
   }
@@ -270,10 +393,10 @@ function impList() { return IMP.items.filter(i => impIn(IMP, i)).sort((a, b) => 
 function impKeep(f) { const y = $('#main').scrollTop; f(); saveImp(); render(); $('#main').scrollTop = y; }
 function vImp() {
   if (!IMP) return vMore();
-  const all = impList(), qs = all.filter(i => i.q && !i.have), subs = all.filter(i => i.sub && !i.sub.ans && !i.have), list = all.filter(i => !impOpen(i)), a = accMap.get(IMP.acc), on = list.filter(i => i.on && !i.have), n = on.length, left = qs.length + subs.length, sum = on.reduce((s, i) => s + (i.dir === 'out' ? i.amt : 0), 0);
+  const all = impList(), qs = all.filter(i => i.q && !i.have), subs = all.filter(i => i.sub && !i.sub.ans && !i.have), list = all.filter(i => !impOpen(i)), a = accMap.get(IMP.acc), on = list.filter(i => i.on && !i.have), n = on.length, left = qs.length + subs.length, sum = on.reduce((s, i) => s + (i.dir === 'out' && !i.move ? i.amt : 0), 0);
   const qText = i => i.dup ? 'Похоже, это уже записано: ' + esc(i.dupOf || '') : i.dir === 'in' ? 'Это доход или вы сами себе закинули?' : /^Перевод/.test(i.merchant) ? 'Перевод человеку — это расход? В какую категорию?' : 'Куда отнести этот расход?';
   const cnt = f => list.filter(f).length, opts = t => catOpts(t).map(([v, nm]) => `<option value="${v}">${esc(nm.trim())}</option>`).join(''), oe = opts('exp'), oi = opts('inc');
-  const badge = i => i.debt ? '<span class="pos">' + (i.dir === 'in' ? 'вернули долг: ' : 'в долг: ') + esc(i.debt) + '</span>' : i.have ? 'уже загружено' : i.auto ? 'уже записано как подписка' : i.sid && i.repl ? 'подписка, заменит запись приложения' : i.sid ? 'подписка' : i.own ? 'перевод себе' : i.ans === 'skip' ? 'не учитывать' : i.dir === 'in' ? '<span class="pos">поступление</span>' : '';
+  const badge = i => i.move && !i.have ? (i.auto ? 'уже записано: ' : '') + (i.fx ? 'обмен по курсу ' + num(i.fx) + ', ' : 'на вклад, ') + esc(accMap.get(i.move.o)?.name || '') : i.debt ? '<span class="pos">' + (i.dir === 'in' ? 'вернули долг: ' : 'в долг: ') + esc(i.debt) + '</span>' : i.have ? 'уже загружено' : i.auto ? 'уже записано как подписка' : i.sid && i.repl ? 'подписка, заменит запись приложения' : i.sid ? 'подписка' : i.own ? 'перевод себе' : i.ans === 'skip' ? 'не учитывать' : i.dir === 'in' ? '<span class="pos">поступление</span>' : '';
   setTimeout(() => document.querySelectorAll('#main select[data-k]').forEach(s => { const it = IMP?.items.find(i => i.key === s.dataset.k); if (it) s.value = it.cat; }), 0);
   const amt = i => `<b class="${i.dir === 'in' ? 'pos' : ''}" style="white-space:nowrap">${i.dir === 'in' ? '+' : '−'}${money(i.amt, IMP.cur)}</b>`;
   return `<div class="r">${bk('home')}<b>Выписка</b><button class="pill" onclick="impDrop()">${ic('trash')} Убрать</button></div>
@@ -299,7 +422,7 @@ function vImp() {
   <div class="chips" style="margin-bottom:10px"><span class="pill on">К добавлению: ${n}</span><span class="pill">себе: ${cnt(i => i.own)}</span><span class="pill">уже есть: ${cnt(i => i.have || i.auto)}</span></div>
   <div class="card" style="padding:4px 14px">${list.map(i => `<div class="tx" style="align-items:flex-start"><input type="checkbox" style="width:22px;height:22px;margin-top:6px;flex:none" ${i.on ? 'checked' : ''} ${i.have ? 'disabled' : ''} onchange="impToggle('${i.key}',this.checked)">
     <div class="n" style="white-space:normal">${esc(i.merchant)}<small>${dm(i.d)} · ${badge(i) || esc(i.desc.slice(0, 50))}</small>
-    ${i.have || i.debt ? '' : `<select data-k="${i.key}" class="qb" style="margin-top:4px;padding:6px 8px;max-width:100%" onchange="impCat('${i.key}',this.value)"><option value="">— категория —</option>${i.dir === 'out' ? oe : oi}</select>`}</div>
+    ${i.have || i.debt || i.move ? '' : `<select data-k="${i.key}" class="qb" style="margin-top:4px;padding:6px 8px;max-width:100%" onchange="impCat('${i.key}',this.value)"><option value="">— категория —</option>${i.dir === 'out' ? oe : oi}</select>`}</div>
     <div class="a">${amt(i)}</div></div>`).join('') || (left ? '<p class="mut">Ответьте на вопросы выше.</p>' : '<p class="mut">Новых операций нет. Чтобы увидеть более ранние, измените дату выше.</p>')}</div>
   <button class="btn" onclick="impSave()">${n ? `Добавить: ${n} (−${money(sum, IMP.cur)})` : left ? 'Ответьте на вопросы выше' : 'Готово'}</button>
   ${n && left ? `<small class="mut" style="display:block;margin-top:8px">Без ответа: ${left}. Они останутся здесь.</small>` : ''}`;
@@ -331,7 +454,7 @@ function impSave() {
   const all = impList().filter(i => !i.have), left = all.filter(impOpen), list = all.filter(i => i.on && !impOpen(i)), a = accMap.get(IMP.acc), now = Date.now();
   if (!list.length && left.length) return toast('Сначала ответьте на вопросы');
   if (list.length && a.cur !== IMP.cur) return toast(`Выберите счёт в ${IMP.cur}`);
-  if (list.some(i => !i.cat && !i.debt)) return toast('У каждой отмеченной операции должна быть категория');
+  if (list.some(i => !i.cat && !i.debt && !i.move)) return toast('У каждой отмеченной операции должна быть категория');
   let upd = 0;
   for (const i of list) {
     const old = i.repl && S.tx.find(t => t.id === i.repl); if (old) { old.x = 1; old.u = now; }
@@ -339,6 +462,7 @@ function impSave() {
     if (r && i.sub?.ans === 'upd') { r.amt = i.sub.neu; r.u = now; upd++; }
     if (r && !old) { const d = dayN(r.next) - dayN(i.d); if (d >= 0 && d <= (r.every === 'week' ? 2 : 6)) { const rid = r.id + ':' + r.next; if (!S.tx.some(t => t.id === rid)) S.tx.push({ id: rid, t: 'e', d: r.next, acc: r.acc, amt: 0, x: 1, u: Math.max(now, Date.parse(r.next) + 1) }); r.next = nextDate(r.next, r.every, r.day); r.u = now; } } // charged a little early: do not write it again on its day
     const base = { id: i.key, d: i.d, ts: Date.parse(i.d + 'T' + (/^\d\d:\d\d$/.test(i.time) ? i.time : '12:00')), acc: IMP.acc, amt: r2(i.amt), k: r2(conv(i.amt, a.cur, BASE)), note: i.merchant, src: IMP.bank, u: now };
+    if (i.move) { const out = i.dir === 'out'; S.tx.push({ id: base.id, t: 'x', d: base.d, ts: base.ts, acc: out ? IMP.acc : i.move.o, to: out ? i.move.o : IMP.acc, amt: out ? base.amt : i.move.amt, toAmt: out ? i.move.amt : base.amt, note: i.fx ? 'Обмен по курсу ' + num(i.fx) : 'Пополнение вклада', src: IMP.bank, u: now }); continue; }
     if (i.debt) { S.tx.push({ ...base, t: i.dir === 'out' ? 'l' : 'r', who: i.debt }); continue; }
     S.tx.push({ ...base, t: i.dir === 'out' ? 'e' : 'i', cat: i.cat, ...(i.orig ? { orig: i.orig } : {}), ...(r ? { sid: r.id } : {}) });
     if (i.cat !== i.guess && !r) impRule(impKw(i), i.cat);

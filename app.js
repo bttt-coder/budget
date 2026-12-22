@@ -55,9 +55,20 @@ function save(noSync) { savePend = true; clearTimeout(saveT); saveT = setTimeout
 addEventListener('pagehide', flush);
 function saveL() { localStorage.setItem('budget.local', JSON.stringify(L)); }
 let COL = new Map();
-function reindex() { accMap = new Map(S.accounts.map(a => [a.id, a])); catMap = new Map(S.cats.map(c => [c.id, c])); COL = new Map(['exp', 'inc'].flatMap(ty => [...assignColors(topCats(ty), catIcon)])); }
-const topCats = type => live(S.cats).filter(c => c.type === type && (!c.parent || !catMap.has(c.parent))).sort(byOrder);
-const kidCats = id => live(S.cats).filter(c => c.parent === id).sort(byOrder);
+function reindex() { accMap = new Map(S.accounts.map(a => [a.id, a])); catMap = new Map(S.cats.map(c => [c.id, c])); COL = new Map(['exp', 'inc'].flatMap(ty => [...assignColors(allTops(ty), catIcon)])); countUse(); }
+// h: hidden. Such an account or category keeps its operations and colour but is not offered anywhere.
+const allTops = type => live(S.cats).filter(c => c.type === type && (!c.parent || !catMap.has(c.parent))).sort(byOrder);
+const topCats = type => allTops(type).filter(c => !c.h).sort(byUse);
+const kidCats = id => live(S.cats).filter(c => c.parent === id && !c.h).sort(byUse);
+const shownAccs = () => { const l = live(S.accounts).sort(byOrder), v = l.filter(a => !a.h); return v.length ? v : l; };
+// The most used categories of the half year before this month come first. The order changes only on the 1st, so the circles do not jump about.
+let USE = new Map(), useKey = '';
+function countUse() {
+  const m0 = today().slice(0, 7) + '-01', k = m0 + ':' + S.tx.length; if (k === useKey) return; useKey = k; USE = new Map();
+  const from = iso(new Date(Date.parse(m0 + 'T12:00') - 183 * 864e5));
+  for (const t of S.tx) if (!t.x && t.cat && t.d >= from && t.d < m0) for (const id of new Set([t.cat, catMap.get(t.cat)?.parent])) if (id) USE.set(id, (USE.get(id) || 0) + 1);
+}
+const byUse = (a, b) => (USE.get(b.id) || 0) - (USE.get(a.id) || 0) || byOrder(a, b);
 const topOf = c => c?.parent && catMap.get(c.parent) || c;
 function catIcon(c) {
   if (!c) return 'dots'; if (c.ic && ICON[c.ic]) return c.ic;
@@ -111,6 +122,7 @@ function nextDate(d, every, day) {
   return iso(new Date(y, m, Math.min(want, last)));
 }
 function runRec() {
+  runDep();
   const now = today(), ids = new Set(S.tx.map(t => t.id)); let n = 0, moved = false;
   for (const r of S.rec) {
     if (r.x || !r.active) continue;
@@ -166,14 +178,14 @@ addEventListener('popstate', e => {
 });
 function drawNav() {
   const items = [['accs', 'wallet', 'Счета'], ['home', 'chart-donut', 'Категории'], ['ops', 'receipt', 'Операции'], ['debts', 'heart-handshake', 'Долги'], ['rep', 'chart-bar', 'Обзор'], ['team', 'users-group', 'Команда', 1], ['subs', 'repeat', 'Подписки', 1], ['more', 'dots', 'Ещё', 1]];
-  const phone = innerWidth < 900, cur = { cats: 'more', cat: 'more', curs: 'more', sec: 'more', sync: 'more', imp: 'home', team: phone ? 'rep' : 'team' }[view] || view;
+  const phone = innerWidth < 900, cur = { cats: 'more', cat: 'more', curs: 'more', sec: 'more', sync: 'more', imp: 'home', real: 'accs', team: phone ? 'rep' : 'team' }[view] || view;
   $('#nav').innerHTML = '<div class="brand"><img src="icon.svg" width="26" height="26" alt="">T-Money</div><button class="fabb desk" onclick="openTx()">' + ic('plus') + 'Добавить</button>' + items.map(([v, i, n, desk]) =>
     `<button class="${desk ? 'desk ' : ''}${cur === v ? 'on' : ''}" onclick="go('${v}')"><b>${ic(i)}</b>${n}</button>`).join('');
 }
 function render() {
   reindex(); drawNav(); LISTS = [];
   const empty = !live(S.accounts).length;
-  $('#main').innerHTML = empty && view !== 'sync' ? vWelcome() : ({ home: vHome, ops: vOps, rep: vRep, subs: vSubs, accs: vAccs, more: vMore, cats: vCats, cat: vCat, curs: vCurs, sec: vSec, sync: vSync, imp: vImp, debts: vDebts, team: vTeam })[view]();
+  $('#main').innerHTML = empty && view !== 'sync' ? vWelcome() : ({ home: vHome, ops: vOps, rep: vRep, subs: vSubs, accs: vAccs, more: vMore, cats: vCats, cat: vCat, curs: vCurs, sec: vSec, sync: vSync, imp: vImp, debts: vDebts, team: vTeam, real: vReal })[view]();
 }
 function txRow(t) {
   const a = accMap.get(t.acc), c = catMap.get(t.cat);
@@ -213,7 +225,7 @@ function vHome() {
   const since = iso(new Date(Date.now() - 200 * 864e5)), used = new Set();
   for (const t of S.tx) if (!t.x && t.d >= since && t.cat) used.add(topOf(catMap.get(t.cat))?.id);
   // 11 categories and «Ещё» fill the grid around the circle. What has spending this month is never hidden; then come the ones in use.
-  const tops = topCats(type === 'e' ? 'exp' : 'inc'), N = 11, rank = c => tot.has(c.id) ? 0 : used.has(c.id) ? 1 : 2;
+  const ty = type === 'e' ? 'exp' : 'inc', tops = [...topCats(ty), ...allTops(ty).filter(c => c.h && tot.has(c.id))], N = 11, rank = c => tot.has(c.id) ? 0 : used.has(c.id) ? 1 : 2;
   const pick = new Set(tops.slice().sort((a, b) => rank(a) - rank(b)).slice(0, Math.max(N, tops.filter(c => tot.has(c.id)).length)).map(c => c.id));
   const shown = showAll || tops.length <= N + 1 ? tops : tops.filter(c => pick.has(c.id)), more = tops.length - shown.length;
   const cell = c => { const v = tot.get(c.id) || 0, col = catColor(c); return `<button onclick="openTx(null,null,'${c.id}')"><div class="nm">${esc(c.name)}</div><div class="ci" style="${v ? 'background:' + col : dim(col)}">${ic(catIcon(c))}</div><small class="${v ? '' : 'mut'}">${v ? mv(v) : '0'}</small></button>`; };
@@ -239,7 +251,7 @@ function ring(list, sum, w) {
 }
 function recRow(r) { const a = accMap.get(r.acc); return `<button class="tx" onclick="editRec('${r.id}')">${catBox(catMap.get(r.cat))}<div class="n">${esc(r.name)}<small>${dl(r.next)} · ${esc(a?.name)}${r.active ? '' : ' · пауза'}</small></div><div class="a">${money(r.amt, a?.cur)}</div></button>`; }
 function vOps() {
-  const accs = live(S.accounts).sort(byOrder), q = search.trim().toLowerCase();
+  const accs = shownAccs(), q = search.trim().toLowerCase();
   let list = sortedTx().filter(t => (!fil || fil.ids.has(t.id)) && (!fAcc || t.acc === fAcc || t.to === fAcc));
   if (q) list = list.filter(t => (t.note || '').toLowerCase().includes(q) || (t.who || '').toLowerCase().includes(q) || catName(t.cat).toLowerCase().includes(q)); else if (!fil) list = list.filter(t => t.d.startsWith(month));
   const all = list.length, sum = list.reduce((s, t) => s + (t.t === 'e' ? val(t) : 0), 0); list = list.slice(0, 300);
@@ -277,10 +289,64 @@ function vSubs() {
   <div class="card" style="padding:4px 14px">${list.map(recRow).join('') || '<p class="mut">Подписок нет.</p>'}</div></div>`;
 }
 function vAccs() {
-  const bal = balances(), accs = live(S.accounts).sort(byOrder), M = MAINC(), total = accs.reduce((s, a) => s + conv(bal.get(a.id), a.cur, M), 0);
+  const bal = balances(), accs = shownAccs(), hid = live(S.accounts).filter(a => !accs.includes(a)).sort(byOrder), M = MAINC(), total = live(S.accounts).reduce((s, a) => s + conv(bal.get(a.id), a.cur, M), 0), R = realInfo();
+  const card = (a, i) => { const b = bal.get(a.id), f = a.dep && depForecast(a);
+    return `<button class="card ${i ? '' : 'grad'}" onclick="editAcc('${a.id}')"><div class="r"><b>${ic(a.dep ? 'building-bank' : CRYPTO[a.cur] ? 'currency-bitcoin' : 'wallet')} ${esc(a.name)}</b><small>${a.cur}${CRYPTO[a.cur] ? ' · крипто' : ''}</small></div><div style="font-size:24px;font-weight:700;margin-top:8px">${money(b, a.cur)}</div>${a.cur !== M ? `<small style="opacity:.75">≈ ${mv(conv(b, a.cur, M))}</small>` : '<small>&nbsp;</small>'}
+    ${f ? `<div class="dep"><div><small>${num(a.dep.pct)} % в год, до</small>${a.dep.to.split('-').reverse().join('.')}</div><div><small>за ${MONTHS[+f.next.d.slice(5, 7) - 1].toLowerCase()} </small>+${money(Math.round(f.next.v), a.cur)}</div><div><small>в конце будет</small>${money(Math.round(f.end), a.cur)}</div></div>` : ''}</button>`; };
   return `<div class="r"><span class="h">Счета</span><button class="pill" onclick="editAcc()">${ic('plus')} Счёт</button></div>
   <div style="margin:12px 0"><small class="mut">Всего</small><div class="big" style="font-size:30px">${mv(total)}</div></div>
-  <div class="ac">${accs.map((a, i) => `<button class="card ${i ? '' : 'grad'}" onclick="editAcc('${a.id}')"><div class="r"><b>${ic(CRYPTO[a.cur] ? 'currency-bitcoin' : 'wallet')} ${esc(a.name)}</b><small>${a.cur}${CRYPTO[a.cur] ? ' · крипто' : ''}</small></div><div style="font-size:24px;font-weight:700;margin-top:8px">${money(bal.get(a.id), a.cur)}</div>${a.cur !== M ? `<small style="opacity:.75">≈ ${mv(conv(bal.get(a.id), a.cur, M))}</small>` : '<small>&nbsp;</small>'}</button>`).join('')}</div>`;
+  <div class="ac">${accs.map(card).join('')}</div>
+  <div class="card" style="padding:2px 14px;margin-top:14px">${setRow('receipt', 'Сверка', R ? R.text : 'сколько денег на самом деле и сколько по учёту', "go('real')", R && !R.ok ? `<b class="${R.diff > 0 ? 'neg' : 'pos'}">${R.diff > 0 ? '−' : '+'}${mv(Math.abs(R.diff))}</b>` : '')}</div>
+  ${hid.length ? `<div class="card" style="padding:2px 14px;margin-top:10px">${hidHead(hid.length)}${hidOpen ? hid.map(a => hidRow(box('wallet'), a.name, `unhide('accounts','${a.id}')`)).join('') : ''}</div>` : ''}`;
+}
+/* ---------- deposits ---------- */
+// Interest: every day's balance × percent / 365, added to the deposit on the last day of the month and on the closing day.
+const addDay = d => iso(new Date(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8) + 1)), monthEnd = d => iso(new Date(+d.slice(0, 4), +d.slice(5, 7), 0));
+function depRun(a, until) {
+  const mv = new Map(), ids = new Set(), out = [], { from, to, pct } = a.dep; let b = a.initial || 0, sum = 0;
+  for (const t of S.tx) { if (t.acc !== a.id && t.to !== a.id) continue; ids.add(t.id); if (t.x) continue; const v = (t.acc === a.id ? t.t === 'i' || DEBT[t.t]?.[1] > 0 ? t.amt : -t.amt : 0) + (t.t === 'x' && t.to === a.id ? t.toAmt : 0); if (t.d < from) b += v; else mv.set(t.d, (mv.get(t.d) || 0) + v); }
+  for (let d = from, n = 0; d <= until && d <= to && n < 12000; d = addDay(d), n++) {
+    if (d > from && (d === monthEnd(d) || d === to)) { const id = 'dep:' + a.id + ':' + d, v = r2(sum), have = ids.has(id); sum = 0; out.push({ id, d, v, have }); if (!have) b += v; }
+    b += mv.get(d) || 0; sum += Math.max(0, b) * pct / 36500;
+  }
+  return { out, b };
+}
+function depForecast(a) { if (today() >= a.dep.to) return null; const r = depRun(a, a.dep.to); return { end: r.b, next: r.out.find(o => o.d > today()) || r.out.at(-1) }; }
+function runDep() {
+  let n = 0;
+  for (const a of S.accounts) if (!a.x && a.dep) for (const o of depRun(a, today()).out) if (!o.have && o.v > 0) { S.tx.push({ id: o.id, t: 'i', d: o.d, ts: Date.parse(o.d), acc: a.id, amt: o.v, k: r2(conv(o.v, a.cur, BASE)), cat: a.dep.cat, note: 'Проценты по вкладу', u: Date.parse(o.d) }); n++; } // the same record on every device, like a subscription
+  if (n) { save(); toast('Начислены проценты по вкладу'); }
+}
+/* ---------- the check: real money against the books ---------- */
+// S.settings.real.list: { n: place, c: currency, v: amount, d: date, a: 'bank:account' when a statement can update it }
+function realInfo() {
+  const l = S.settings.real?.list; if (!l?.length) return null; const M = MAINC(), bal = balances(), app = live(S.accounts).filter(a => !a.dep).reduce((s, a) => s + conv(bal.get(a.id) || 0, a.cur, M), 0), real = l.reduce((s, x) => s + conv(x.v, x.c, M), 0), diff = app - real, ok = Math.abs(conv(diff, M, 'USD')) < 1;
+  return { app, real, diff, ok, text: ok ? 'сходится' : diff > 0 ? 'денег меньше, чем по учёту' : 'денег больше, чем по учёту' };
+}
+function vReal() {
+  const l = S.settings.real?.list || [], R = realInfo();
+  return `<div class="nrw"><div class="r">${bk('accs')}<b>Сверка</b><button class="ib" onclick="editReal()" aria-label="Добавить место">${ic('plus')}</button></div>
+  ${R ? `<div style="text-align:center;margin:18px 0"><small class="mut">Расхождение</small><div class="big ${R.ok ? 'pos' : R.diff > 0 ? 'neg' : 'pos'}" style="font-size:32px">${R.ok ? 'Сходится' : (R.diff > 0 ? '−' : '+') + mv(Math.abs(R.diff))}</div>${R.ok ? '' : `<small class="mut">${R.diff > 0 ? 'Денег меньше, чем по учёту: какие-то расходы не записаны.' : 'Денег больше, чем по учёту: какой-то доход не записан или расход записан дважды.'}</small>`}</div>
+  <div class="two" style="margin-bottom:12px"><div class="card"><small class="mut">На самом деле</small><div style="font-size:20px;font-weight:700">${mv(R.real)}</div></div><div class="card"><small class="mut">По учёту</small><div style="font-size:20px;font-weight:700">${mv(R.app)}</div></div></div>
+  ${R.ok ? '' : `<button class="btn" style="margin:0 0 14px" onclick="realFix()">Записать разницу</button>`}` : '<p class="mut" style="margin:14px 0">Добавьте банки и наличные с остатками. Приложение сравнит их с учётом и покажет разницу.</p>'}
+  <div class="card" style="padding:4px 14px">${l.map((x, i) => `<button class="set" onclick="editReal(${i})">${box(/налич/i.test(x.n) ? 'cash' : 'building-bank')}<div class="n">${esc(x.n)}<small>${dl(x.d)}${x.a ? ' · обновится из выписки' : ''}</small></div><div class="a">${money(x.v, x.c)}</div></button>`).join('')}</div>
+  <small class="mut" style="display:block;margin-top:10px">Нажмите на строку, чтобы вписать новый остаток. Банки обновляются сами, когда вы загружаете выписку. Вклад сюда не входит.</small></div>`;
+}
+function editReal(i) {
+  const l = S.settings.real?.list || [], x = l[i], put = n => { setS('real', { list: n }); closeSheet(); render(); };
+  form(x ? 'Остаток' : 'Новое место', [{ k: 'n', label: 'Где деньги', value: x?.n || '', ph: 'банк или наличные' }, { k: 'c', label: 'Валюта', value: x?.c || BASE, options: curOpts() }, { k: 'v', label: 'Сейчас там', value: x ? String(x.v).replace('.', ',') : '', mode: 'decimal' }], v => {
+    const n = pn(v.v); if (!v.n.trim()) return toast('Укажите, где деньги'); if (!Number.isFinite(n) || !v.v.trim()) return toast('Введите сумму');
+    const o = { ...x, n: v.n.trim(), c: v.c, v: n, d: today() }; delete o.s; put(x ? l.map(q => q === x ? o : q) : [...l, o]);
+  }, x && (() => { if (confirm('Убрать «' + x.n + '» из сверки?')) put(l.filter(q => q !== x)); }), 'Убрать');
+}
+// The difference becomes an ordinary operation, or, when the user only wants the balance right, a correction of the balance.
+function realFix() {
+  const R = realInfo(); if (!R || R.ok) return; const out = R.diff > 0, accs = shownAccs().filter(a => !a.dep), a = accs.find(x => x.cur === BASE) || accs[0], v = r2(conv(Math.abs(R.diff), MAINC(), a.cur));
+  form(out ? 'Расходы, которые не записаны' : 'Деньги, которых нет в учёте', [{ k: 'amt', label: 'Сумма, ' + sym(a.cur), value: String(v).replace('.', ','), mode: 'decimal' }, { k: 'cat', label: 'Куда записать', value: out && catMap.get(S.settings.small?.cat) ? S.settings.small.cat : '', options: [['', 'никуда, поправить остаток'], ...catOpts(out ? 'exp' : 'inc')] }], q => {
+    const n = pn(q.amt); if (!(n > 0)) return toast('Введите сумму');
+    if (q.cat) S.tx.push({ id: uid(), t: out ? 'e' : 'i', d: today(), ts: Date.now(), acc: a.id, amt: n, k: r2(conv(n, a.cur, BASE)), cat: q.cat, note: 'Сверка', u: Date.now() }); else Object.assign(a, { initial: r2((a.initial || 0) + (out ? -n : n)), u: Date.now() });
+    save(); closeSheet(); render(); toast('Готово');
+  }, null, '', 'Счёт: ' + a.name + '.', 'Записать');
 }
 function cycleMain() { const l = ['USD', 'KGS', 'EUR', 'RUB'], i = l.indexOf(MAINC()); setS('main', l[(i + 1) % l.length]); render(); }
 function remind() {
@@ -317,7 +383,7 @@ function vTeam() {
   for (const t of S.tx) {
     if (t.x || t.t !== 'e' || !t.d.startsWith(pre)) continue; const c = catMap.get(t.cat); if (!c) continue;
     const top = topOf(c).id; if (!ids.includes(top)) continue;
-    const name = top !== c.id ? SERVICES.test(c.name) ? SVC : c.name : personOf(t.note), g = G.get(top) || G.set(top, { v: 0, p: new Map() }).get(top), p = g.p.get(name) || g.p.set(name, { v: 0, ids: [], vid: 0, vv: 0, last: '' }).get(name), v = val(t);
+    const known = ' ' + lat(t.note || ''), name = top !== c.id ? SERVICES.test(c.name) ? SVC : own.find(p => known.includes(' ' + lat(p))) || c.name : personOf(t.note), g = G.get(top) || G.set(top, { v: 0, p: new Map() }).get(top), p = g.p.get(name) || g.p.set(name, { v: 0, ids: [], vid: 0, vv: 0, last: '' }).get(name), v = val(t);
     g.v += v; p.v += v; p.ids.push(t.id); sum += v; if (t.d > p.last) p.last = t.d; const m = /(\d+)\s*(videos?|видео)/i.exec(t.note || ''); if (m) { p.vid += +m[1]; p.vv += v; }
   }
   const end = n => n === SVC ? 1 : n === 'Без имени' ? 2 : 0; // people first
@@ -337,15 +403,20 @@ function vMore() {
   const on = '<span class="pos">вкл</span>', rates = S.ratesAt ? 'обновлены ' + when(S.ratesAt) : 'курсы примерные — нет связи', sec = (h, rows) => `<div class="day">${h}</div><div class="card" style="padding:2px 14px;margin-bottom:6px">${rows.join('')}</div>`;
   return `<div class="r">${innerWidth < 900 ? bk('home') : ''}<span class="h">Ещё</span><span class="ib"></span></div><div class="cols" style="margin-top:6px"><div>
   ${sec('Разделы', [setRow('users-group', 'Команда и выплаты', 'кому и сколько заплачено', "go('team')"), setRow('repeat', 'Подписки', live(S.rec).filter(r => r.active).length + ' активных', "go('subs')"), setRow('category', 'Категории', 'названия, значки, цвета, подкатегории', "go('cats')")])}
-  ${sec('Данные', [setRow(syncState()[0], 'Google Drive', syncState()[3], "go('sync')"), setRow('building-bank', 'Выписка банка', IMPS.length ? 'есть неразобранная' : 'MBank (.xls), Demir (.pdf), долларовая карта (.xml)', IMPS.length ? "go('imp')" : 'pickStmt()'), setRow('device-floppy', 'Сохранить резервную копию', 'файл со всеми данными', 'exportFile()'), setRow('file-import', 'Загрузить файл с данными', '1Money или резервная копия', 'pickFile()')])}</div><div>
-  ${sec('Настройки', [setRow('coins', 'Главная валюта', 'в ней показаны все итоги', 'cycleMain()', '<b style="color:#fff">' + MAINC() + '</b>'), setRow('cash', 'Валюты и курсы', rates, "go('curs')"), setRow('id', 'Мои имена в выписках', (S.settings.own || []).length ? 'переводы от этих имён — это я себе' : 'не заданы', 'editOwn()'), setRow('bell', 'Напоминать о подписках', 'за день, когда открываете приложение', 'toggleRemind()', L.remind ? on : 'выкл'), setRow('lock', 'Защита', L.pin ? 'код включён' : 'выключена', "go('sec')")])}</div></div>`;
+  ${sec('Данные', [setRow(syncState()[0], 'Google Drive', syncState()[3], "go('sync')"), setRow('building-bank', 'Выписка банка', IMPS.length ? 'есть неразобранная' : 'MBank, Demir, KICB, Payoneer, Wise', IMPS.length ? "go('imp')" : 'pickStmt()'), setRow('device-floppy', 'Сохранить резервную копию', 'файл со всеми данными', 'exportFile()'), setRow('file-import', 'Загрузить файл с данными', '1Money или резервная копия', 'pickFile()')])}</div><div>
+  ${sec('Настройки', [setRow('coins', 'Главная валюта', 'в ней показаны все итоги', 'cycleMain()', '<b style="color:#fff">' + MAINC() + '</b>'), setRow('cash', 'Валюты и курсы', rates, "go('curs')"), setRow('id', 'Мои имена в выписках', (S.settings.own || []).length ? 'переводы от этих имён — это я себе' : 'не заданы', 'editOwn()'), setRow('coins', 'Мелкие переводы', S.settings.small ? 'до ' + money(S.settings.small.max, BASE) + ' записываются без вопроса' : 'спрашивать о каждом', 'editSmall()'), setRow('bell', 'Напоминать о подписках', 'за день, когда открываете приложение', 'toggleRemind()', L.remind ? on : 'выкл'), setRow('lock', 'Защита', L.pin ? 'код включён' : 'выключена', "go('sec')")])}</div></div>`;
 }
 function vCats() {
   const type = sub || 'exp';
   return `<div class="nrw"><div class="r">${bk('more')}<b>Категории</b><button class="ib" onclick="editCat(null,'${type}')" aria-label="Новая категория">${ic('plus')}</button></div>
   <div class="chips" style="justify-content:center;margin:12px 0"><button class="pill ${type === 'exp' ? 'on' : ''}" onclick="sub='exp';render()">Расходы</button><button class="pill ${type === 'inc' ? 'on' : ''}" onclick="sub='inc';render()">Доходы</button></div>
-  <div class="card" style="padding:4px 14px">${topCats(type).map(p => `<button class="set" onclick="go('cat','${p.id}')">${catBox(p)}<div class="n">${esc(p.name)}<small class="cut">${kidCats(p.id).map(c => esc(c.name)).join(', ')}</small></div><span class="mut">${ic('chevron-right')}</span></button>`).join('')}</div></div>`;
+  <div class="card" style="padding:4px 14px">${topCats(type).map(p => `<button class="set" onclick="go('cat','${p.id}')">${catBox(p)}<div class="n">${esc(p.name)}<small class="cut">${kidCats(p.id).map(c => esc(c.name)).join(', ')}</small></div><span class="mut">${ic('chevron-right')}</span></button>`).join('')}</div>${hiddenCats(type)}</div>`;
 }
+let hidOpen = false;
+const hidHead = n => `<button class="set" style="padding:12px 2px" onclick="hidOpen=!hidOpen;render()">${box('dots')}<div class="n">Скрытые: ${n}<small>не показываются и не мешают, операции в них сохранены</small></div><span class="mut">${ic(hidOpen ? 'chevron-up' : 'chevron-down')}</span></button>`;
+const hidRow = (i, name, fn) => `<div class="set">${i}<div class="n">${esc(name)}</div><button class="pill" style="background:#2a2a2f" onclick="${fn}">Вернуть</button></div>`;
+function hiddenCats(type) { const l = live(S.cats).filter(c => c.type === type && c.h).sort(byOrder); return l.length ? `<div class="card" style="padding:2px 14px;margin-top:14px">${hidHead(l.length)}${hidOpen ? l.map(c => hidRow(catBox(c), catName(c.id), `unhide('cats','${c.id}')`)).join('') : ''}</div>` : ''; }
+function unhide(k, id) { const o = S[k].find(x => x.id === id), p = k === 'cats' && o.parent && catMap.get(o.parent), u = Date.now(); for (const x of [o, p]) if (x?.h) { x.h = 0; x.u = u; } save(); render(); toast('Снова показывается'); }
 function vCat() {
   const c = catMap.get(sub); if (!c || c.x) { view = 'cats'; sub = c?.type || 'exp'; return vCats(); }
   const cnt = new Map(); for (const t of S.tx) if (!t.x && t.cat) cnt.set(t.cat, (cnt.get(t.cat) || 0) + 1); const kids = kidCats(c.id), n = x => (cnt.get(x.id) || 0) + ' ' + plural(cnt.get(x.id) || 0, 'операция', 'операции', 'операций');
@@ -382,24 +453,28 @@ const dateBox = (v, js, k) => `<span class="dbox">${ic('calendar')}<span>${v ? d
 function formSave() { const v = {}; document.querySelectorAll('#sheetBody [data-k]').forEach(e => v[e.dataset.k] = e.value); formCb(v); }
 function closeSheet(pop) { const n = depth, was = $('#sheet').classList.contains('on'); depth = 0; $('#sheet').classList.remove('on', 'calc'); $('#sheetBody').innerHTML = ''; if (was && !pop && history.state?.sheet) { popSkip++; history.go(-n); } }
 const curOpts = () => [...new Set([BASE, 'USD', ...S.settings.curs, ...S.accounts.map(a => a.cur), 'ETH', 'BTC', 'USDT'])].map(c => [c, c]);
-const accOpts = () => live(S.accounts).sort(byOrder).map(a => [a.id, a.name]);
-function catOpts(type) { const all = live(S.cats).filter(c => c.type === type), out = []; for (const p of all.filter(c => !c.parent || !catMap.has(c.parent)).sort(byOrder)) { out.push([p.id, p.name]); for (const c of all.filter(c => c.parent === p.id).sort(byOrder)) out.push([c.id, '   ' + p.name + ' / ' + c.name]); } return out; }
+const accOpts = keep => live(S.accounts).filter(a => !a.h || a.id === keep).sort(byOrder).map(a => [a.id, a.name]);
+function catOpts(type, keep) { const all = live(S.cats).filter(c => c.type === type && (!c.h || c.id === keep || catMap.get(keep)?.parent === c.id)), out = []; for (const p of all.filter(c => !c.parent || !catMap.has(c.parent)).sort(byOrder)) { out.push([p.id, p.name]); for (const c of all.filter(c => c.parent === p.id).sort(byOrder)) out.push([c.id, '   ' + p.name + ' / ' + c.name]); } return out; }
 
 function editAcc(id) {
   const a = id && accMap.get(id), bal = a ? balances().get(id) : 0, shown = r2(bal * 1e4) / 1e4, used = a && S.tx.some(t => !t.x && (t.acc === id || t.to === id));
-  form(a ? 'Счёт' : 'Новый счёт', [{ k: 'name', label: 'Название', value: a?.name || '' }, { k: 'cur', label: 'Валюта', value: a?.cur || BASE, options: used ? [[a.cur, a.cur]] : curOpts() }, { k: 'bal', label: 'Остаток сейчас', value: a ? String(shown).replace('.', ',') : '0', mode: 'decimal' }], v => {
+  form(a ? 'Счёт' : 'Новый счёт', [{ k: 'name', label: 'Название', value: a?.name || '' }, { k: 'cur', label: 'Валюта', value: a?.cur || BASE, options: used ? [[a.cur, a.cur]] : curOpts() }, { k: 'bal', label: 'Остаток сейчас', value: a ? String(shown).replace('.', ',') : '0', mode: 'decimal' },
+  { k: 'pct', label: 'Вклад, % в год', value: a?.dep ? String(a.dep.pct).replace('.', ',') : '', mode: 'decimal', ph: 'если это вклад' }, ...(a?.dep ? [{ k: 'to', label: 'Закроется', type: 'date', value: a.dep.to }] : []), ...(a ? [{ k: 'h', label: 'Показывать', value: a.h ? '1' : '', options: [['', 'Да'], ['1', 'Нет, скрыть']] }] : [])], v => {
     if (!v.name.trim()) return toast('Введите название'); const nb = v.bal.trim() ? pn(v.bal) : a ? shown : 0; if (!Number.isFinite(nb)) return toast('Остаток должен быть числом');
-    if (a) Object.assign(a, { name: v.name.trim(), cur: v.cur, initial: nb === shown ? a.initial || 0 : (a.initial || 0) + (nb - bal), u: Date.now() });
-    else S.accounts.push({ id: uid(), name: v.name.trim(), cur: v.cur, initial: nb, order: S.accounts.length, u: Date.now() });
-    save(); closeSheet(); render(); if (CRYPTO[v.cur]) fetchRates();
-  }, a && (() => { if (used) return toast('На счёте есть операции — удалить нельзя'); if (!confirm('Удалить счёт «' + a.name + '»?')) return; a.x = 1; a.u = Date.now(); save(); closeSheet(); render(); }), '', used ? 'Валюту этого счёта сменить нельзя: на нём уже есть операции в ' + a.cur + '. Для другой валюты создайте новый счёт.' : '');
+    const pct = v.pct.trim() ? pn(v.pct) : 0; if (!(pct >= 0 && pct < 100)) return toast('Процент должен быть числом');
+    const o = { name: v.name.trim(), cur: v.cur, u: Date.now() }, y = today(); if (a) o.initial = nb === shown ? a.initial || 0 : (a.initial || 0) + (nb - bal); else Object.assign(o, { initial: nb, order: S.accounts.length });
+    if (pct) o.dep = { from: y, to: +y.slice(0, 4) + 1 + y.slice(4), cat: (live(S.cats).filter(c => c.type === 'inc').sort((p, q) => /депозит|вклад|процент|deposit/i.test(q.name) - /депозит|вклад|процент|deposit/i.test(p.name))[0] || {}).id || '', ...a?.dep, pct, ...(v.to ? { to: v.to } : {}) }; else if (a) delete a.dep;
+    if (a && !!v.h !== !!a.h) o.h = v.h ? 1 : 0;
+    if (a) Object.assign(a, o); else S.accounts.push({ id: uid(), ...o });
+    save(); closeSheet(); runDep(); render(); if (CRYPTO[v.cur]) fetchRates();
+  }, a && (() => { if (used) return toast('На счёте есть операции — удалить нельзя, но можно скрыть'); if (!confirm('Удалить счёт «' + a.name + '»?')) return; a.x = 1; a.u = Date.now(); save(); closeSheet(); render(); }), '', (a?.dep ? 'Проценты начисляются сами в последний день месяца. ' : '') + (used ? 'Валюту этого счёта сменить нельзя: на нём уже есть операции в ' + a.cur + '. Для другой валюты создайте новый счёт.' : ''));
 }
 function editCat(id, type, parent) {
   const c = id && catMap.get(id); type = c?.type || type || 'exp'; const kids = c && S.cats.some(x => !x.x && x.parent === id), top = !(c ? c.parent : parent);
   const parents = [['', '— нет, это главная —'], ...live(S.cats).filter(x => x.type === type && !x.parent && x.id !== id).sort(byOrder).map(x => [x.id, x.name])];
-  form(c ? 'Категория' : top ? 'Новая категория' : 'Новая подкатегория', [{ k: 'name', label: 'Название', value: c?.name || '' }, ...(kids ? [] : [{ k: 'parent', label: 'Входит в', value: c?.parent || parent || '', options: parents }]), { k: 'ic', label: 'Значок', value: c?.ic || (c ? catIcon(c) : ''), icons: ICON_PICK }, ...(top ? [{ k: 'col', label: 'Цвет', value: c?.col || '', colors: HUES }] : [])], v => {
+  form(c ? 'Категория' : top ? 'Новая категория' : 'Новая подкатегория', [{ k: 'name', label: 'Название', value: c?.name || '' }, ...(kids ? [] : [{ k: 'parent', label: 'Входит в', value: c?.parent || parent || '', options: parents }]), { k: 'ic', label: 'Значок', value: c?.ic || (c ? catIcon(c) : ''), icons: ICON_PICK }, ...(top ? [{ k: 'col', label: 'Цвет', value: c?.col || '', colors: HUES }] : []), ...(c ? [{ k: 'h', label: 'Показывать', value: c.h ? '1' : '', options: [['', 'Да'], ['1', 'Нет, скрыть']] }] : [])], v => {
     if (!v.name.trim()) return toast('Введите название');
-    const o = { name: v.name.trim(), u: Date.now() }; if (!kids) o.parent = v.parent || null; if (v.ic && (!c || v.ic !== catIcon(c))) o.ic = v.ic; if (v.col) o.col = v.col;
+    const o = { name: v.name.trim(), u: Date.now() }; if (!kids) o.parent = v.parent || null; if (v.ic && (!c || v.ic !== catIcon(c))) o.ic = v.ic; if (v.col) o.col = v.col; if (c && !!v.h !== !!c.h) o.h = v.h ? 1 : 0;
     if (c) Object.assign(c, o); else S.cats.push({ id: uid(), type, icon: '', order: 999, ...o });
     save(); closeSheet(); render();
   }, c && (() => delCat(id)));
@@ -414,7 +489,7 @@ function delCat(id) {
 }
 function editRec(id) {
   const r = id && S.rec.find(x => x.id === id);
-  form(r ? 'Подписка' : 'Новая подписка', [{ k: 'name', label: 'Название', value: r?.name || '' }, { k: 'amt', label: 'Сумма', value: r?.amt ?? '', mode: 'decimal' }, { k: 'acc', label: 'Со счёта', value: r?.acc || L.lastAcc, options: accOpts() }, { k: 'cat', label: 'Категория', value: r?.cat || '', options: catOpts('exp') },
+  form(r ? 'Подписка' : 'Новая подписка', [{ k: 'name', label: 'Название', value: r?.name || '' }, { k: 'amt', label: 'Сумма', value: r?.amt ?? '', mode: 'decimal' }, { k: 'acc', label: 'Со счёта', value: r?.acc || L.lastAcc, options: accOpts(r?.acc) }, { k: 'cat', label: 'Категория', value: r?.cat || '', options: catOpts('exp', r?.cat) },
   { k: 'every', label: 'Повторять', value: r?.every || 'month', options: Object.entries(EVERY) }, { k: 'next', label: 'Следующее списание', type: 'date', value: r?.next || today() }, { k: 'active', label: 'Состояние', value: r && !r.active ? '0' : '1', options: [['1', 'Активна'], ['0', 'На паузе']] }], v => {
     const amt = pn(v.amt); if (!v.name.trim() || !(amt > 0) || !v.next) return toast('Заполните название, сумму и дату');
     const o = { name: v.name.trim(), amt, acc: v.acc, cat: v.cat, every: v.every, next: v.next, day: +v.next.slice(8), active: v.active === '1', u: Date.now() };
@@ -433,7 +508,7 @@ function calc(expr) {
   return Math.round(st.reduce((a, b) => a + b, 0) * 1e6) / 1e6;
 }
 function openTx(id, type, cat) {
-  reindex(); const accs = live(S.accounts).sort(byOrder); if (!accs.length) return toast('Сначала добавьте счёт');
+  reindex(); const accs = shownAccs(); if (!accs.length) return toast('Сначала добавьте счёт');
   const t = id && S.tx.find(x => x.id === id);
   if (t && DEBT[t.t]) return editDebt(id);
   if (t) F = { id, t: t.t, acc: t.acc, cur: t.orig ? t.orig.c : accMap.get(t.acc).cur, expr: String(t.orig ? t.orig.a : t.amt).replace('.', ','), debit: t.amt, manual: !!t.orig, to: t.to || '', toAmt: t.toAmt ?? '', manualTo: true, cat: t.cat || '', d: t.d, note: t.note || '', rep: '', pick: false, fresh: true };
@@ -462,7 +537,7 @@ function drawTx() {
   if (isX) { if (!F.manualTo) F.toAmt = amount > 0 ? r2(conv(amount, a.cur, b.cur) * (CRYPTO[b.cur] ? 1e4 : 1)) / (CRYPTO[b.cur] ? 1e4 : 1) : ''; }
   else if (foreign && !F.manual) F.debit = amount > 0 ? r2(conv(amount, F.cur, a.cur)) : '';
   const over = (js, opts, v) => `<select class="over" onchange="${js}">${opts.map(([id, n]) => `<option value="${att(id)}" ${id === v ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>`;
-  const accBox = (k, v, label) => { const x = accMap.get(v); return `<div class="fb">${ic(CRYPTO[x?.cur] ? 'currency-bitcoin' : 'wallet')}<div><small>${label}</small><b>${esc(x?.name)}</b></div>${over(`fset('${k}',this.value)`, accOpts(), v)}</div>`; };
+  const accBox = (k, v, label) => { const x = accMap.get(v); return `<div class="fb">${ic(CRYPTO[x?.cur] ? 'currency-bitcoin' : 'wallet')}<div><small>${label}</small><b>${esc(x?.name)}</b></div>${over(`fset('${k}',this.value)`, accOpts(v), v)}</div>`; };
   const K = (k, label, cls) => `<button class="${cls || ''}" onclick="key('${k}')">${label ?? k}</button>`, pretty = F.expr.replace(/\d+(,\d*)?/g, m => { const [i, d] = m.split(','); return i.replace(/\B(?=(\d{3})+$)/g, ' ') + (d === undefined ? '' : ',' + d); });
   const curs = [...new Set([a.cur, F.cur, ...S.settings.curs])], sx = document.querySelector('#sheetBody .subs')?.scrollLeft || 0;
   const side = foreign ? ['debit', F.t === 'i' ? 'Зачислится' : 'Спишется', F.debit, a.cur] : isX ? ['toAmt', 'Поступит', F.toAmt, b.cur] : null;
@@ -667,6 +742,11 @@ let swReg = null;
 })();
 
 // Names under which the owner appears in bank statements: transfers to/from them are not expenses.
+function editSmall() {
+  const s = S.settings.small; form('Мелкие переводы', [{ k: 'max', label: 'Не спрашивать до, ' + sym(BASE), value: s ? s.max : '', mode: 'decimal', ph: 'пусто — всегда спрашивать' }, { k: 'cat', label: 'Категория', value: s?.cat || '', options: [['', 'выберите'], ...catOpts('exp', s?.cat)] }], v => {
+    const n = v.max.trim() ? pn(v.max) : 0; if (!(n >= 0)) return toast('Введите сумму'); if (n && !v.cat) return toast('Выберите категорию'); setS('small', n ? { max: n, cat: v.cat } : null); closeSheet(); render();
+  }, null, '', 'Если приложение не знает, что это за платёж в выписке, и он меньше этой суммы, он сразу попадёт в эту категорию.');
+}
 function editOwn() { form('Мои имена в выписках', [{ k: 'n', label: 'Через запятую, как пишет банк', value: (S.settings.own || []).join(', ') }], v => { setS('own', v.n.split(',').map(x => x.trim().toLowerCase()).filter(x => x.length >= 3)); closeSheet(); render(); }); }
 /* ---------- debts ---------- */
 // One entry per person: net[cur] > 0 means they owe me, < 0 means I owe them.
@@ -695,6 +775,7 @@ function vDebts() {
     return `<div class="nrw"><div class="r">${bk('debts')}<b>${esc(p.name)}</b><span class="ib"></span></div>
     <div style="text-align:center;margin:22px 0 16px"><div class="mut">${owes ? 'Должен мне' : iowe ? 'Я должен' : 'Долгов нет'}</div><div class="big" style="font-size:30px">${netHtml(p)}</div></div>
     <div class="two">${iowe && !owes ? btn('p', 'Вернул', '') + btn('b', 'Взял ещё', 'sec') : btn('r', 'Вернули', '') + btn('l', 'Дал ещё', 'sec')}</div>
+    ${owes ? `<button class="btn sec" style="margin:0 0 14px" data-k="${k}" onclick="writeOff(this.dataset.k)">Списать в расходы</button>` : ''}
     <div class="card" style="padding:4px 14px">${list.map(txRow).join('')}</div></div>`;
   }
   const { mine, theirs } = debtTotals(), open = all.filter(p => Object.values(p.net).some(v => Math.abs(v) > 0.004)).sort((a, b) => a.first < b.first ? -1 : 1), closed = all.filter(p => !open.includes(p)).sort((a, b) => a.last < b.last ? 1 : -1);
@@ -707,8 +788,18 @@ function vDebts() {
   ${closed.length ? `<div class="day">Закрытые</div><div class="card" style="padding:4px 14px">${closed.map(row).join('')}</div>` : ''}
   <small class="mut" style="display:block;margin-top:10px">Долги меняют остаток на счёте, но не попадают ни в расходы, ни в доходы.</small></div>`;
 }
+// A debt that will not come back, or is paid off with a service: it becomes an expense, all at once or in parts. The balance stays as it is.
+function writeOff(k) {
+  const p = debts().find(x => x.k === k), e = p && Object.entries(p.net).find(([, v]) => v > 0.004); if (!e) return;
+  const accs = shownAccs().filter(a => !a.dep), a = accs.find(x => x.cur === e[0]) || live(S.accounts).find(x => x.cur === e[0]) || accs[0], was = sortedTx().find(t => t.off === k && t.t === 'e');
+  form('Списать: ' + p.name, [{ k: 'amt', label: 'Сколько, ' + sym(e[0]), value: String(was ? Math.min(was.amt, e[1]) : e[1]).replace('.', ','), mode: 'decimal' }, { k: 'cat', label: 'Категория', value: was?.cat || '', options: [['', 'выберите'], ...catOpts('exp', was?.cat)] }, { k: 'd', label: 'Дата', type: 'date', value: today() }, { k: 'note', label: 'Заметка', value: was ? was.note : p.name, ph: 'за что' }], v => {
+    const n = pn(v.amt), u = Date.now(); if (!(n > 0)) return toast('Введите сумму'); if (n > e[1] + 0.004) return toast('Это больше, чем осталось: ' + money(e[1], e[0])); if (!v.cat) return toast('Выберите категорию'); if (!v.d) return toast('Укажите дату');
+    const o = { d: v.d, ts: u, acc: a.id, amt: n, k: r2(conv(n, a.cur, BASE)), off: k, u };
+    S.tx.push({ id: uid(), t: 'r', who: p.name, note: 'Списано в расходы', ...o }, { id: uid(), t: 'e', cat: v.cat, note: v.note.trim(), ...o }); save(); closeSheet(); render(); toast('Списано');
+  }, null, '', 'Долг станет меньше на эту сумму, а она запишется как расход. Деньги на счёте не изменятся.', 'Списать');
+}
 function editDebt(id, type, who) {
-  reindex(); const t = id && S.tx.find(x => x.id === id), accs = live(S.accounts).sort(byOrder); if (!accs.length) return toast('Сначала добавьте счёт');
+  reindex(); const t = id && S.tx.find(x => x.id === id), accs = shownAccs(); if (!accs.length) return toast('Сначала добавьте счёт');
   let acc = t?.acc || (accs.find(a => a.id === L.lastAcc) || accs[0]).id, amt = t?.amt ?? '';
   if (!t && who && (type === 'r' || type === 'p')) { // settling: offer the whole remaining amount
     const p = debts().find(x => x.k === who), e = p && Object.entries(p.net).find(([, v]) => type === 'r' ? v > 0.004 : v < -0.004);
@@ -716,7 +807,7 @@ function editDebt(id, type, who) {
   }
   const name = t?.who || (who && debts().find(x => x.k === who)?.name) || '';
   form(t ? 'Долг' : DEBT[type || 'l'][0], [{ k: 't', label: 'Что произошло', value: t?.t || type || 'l', options: Object.entries(DEBT).map(([k, v]) => [k, v[0]]) }, { k: 'who', label: 'Кто', value: name, ph: 'имя человека' }, { k: 'amt', label: 'Сумма', value: amt, mode: 'decimal' },
-  { k: 'acc', label: 'Счёт', value: acc, options: accOpts() }, { k: 'd', label: 'Дата', type: 'date', value: t?.d || today() }, { k: 'note', label: 'Заметка', value: t?.note || '', ph: 'на что, до какого числа' }], v => {
+  { k: 'acc', label: 'Счёт', value: acc, options: accOpts(acc) }, { k: 'd', label: 'Дата', type: 'date', value: t?.d || today() }, { k: 'note', label: 'Заметка', value: t?.note || '', ph: 'на что, до какого числа' }], v => {
     const a = accMap.get(v.acc), n = pn(v.amt); if (!v.who.trim()) return toast('Укажите, кто'); if (!(n > 0)) return toast('Введите сумму'); if (!v.d) return toast('Укажите дату');
     const o = { t: v.t, who: v.who.trim(), acc: v.acc, amt: n, k: r2(conv(n, a.cur, BASE)), d: v.d, note: v.note.trim(), u: Date.now() };
     if (t) { Object.assign(t, o); delete t.cat; } else S.tx.push({ id: uid(), ts: Date.now(), ...o });
