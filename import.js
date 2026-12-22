@@ -267,6 +267,7 @@ const GUESS = [
   [/mykid|детский сад|kindergarten/i, ['Kindergarten']], [/бытовая химия/i, ['Washing and cleaning']], [/gym|fitness|hevy/i, ['Sport']],
   [/adobe|topaz|cloudflare|workspace|higgsfield|elevenlabs|artlist|vidiq|trello|openai|chatgpt|spotify|google|canva|envato|capcut|anthropic|claude/i, ['Software']], [/комисси/i, ['Fees']]
 ];
+const RU = { 'Scooter': 'Самокат', 'Fast food': 'Фастфуд', 'Restaurant': 'Кафе', 'Taxi': 'Такси', 'Shopping': 'Покупки', 'Groceries': 'Продукты', 'Pills': 'Лекарства', 'Health': 'Здоровье', 'Car': 'Машина', 'Mobile': 'Связь', 'Internet': 'Интернет', 'Vacation': 'Отпуск', 'Airplane': 'Авиабилеты', 'YouTube Video Editing': 'YouTube', 'Fees': 'Комиссии', 'Kindergarten': 'Садик', 'Washing and cleaning': 'Стирка и уборка', 'Sport': 'Спорт', 'Software': 'Программы' };
 
 if (typeof module !== 'undefined') module.exports = { readBiff, parseMbank, parseXml, parseDemir, parseTable, parsePdf, readXlsx, tidy, isOwn, amtOf, GUESS, OWN_DEFAULT };
 
@@ -320,7 +321,7 @@ function classify(P) {
   const have = new Set(S.tx.map(t => t.id));
   const pool = S.tx.filter(t => !t.x && t.t !== 'x' && accMap.has(t.acc) && !t.id.startsWith('imp:') && (!P.from || t.d >= iso(new Date(Date.parse(P.from + 'T12:00') - 7 * 864e5)))).map(t => ({ t, c: accMap.get(t.acc).cur, n: dayN(t.d), used: false }));
   const expCats = live(S.cats).filter(c => c.type === 'exp');
-  const byName = (list, names) => { for (const n of names) { const c = list.find(c => c.name.trim().toLowerCase() === n.toLowerCase()); if (c) return c.id; } return ''; };
+  const byName = (list, names) => { for (const n of names) { const c = list.find(c => [n, RU[n]].some(x => x && c.name.trim().toLowerCase() === x.toLowerCase())); if (c) return c.id; } return ''; };
   const words = new Map(), names = new Map(), nameKey = s => s.toLowerCase().replace(/^перевод:\s*/, '').replace(/[^a-zа-яё0-9]+/gi, ' ').trim(), debtors = debts().filter(p => Object.values(p.net).some(v => Math.abs(v) > .004)).map(p => p.name.toLowerCase().split(/\s+/)[0]).filter(w => w.length > 3);
   const toDebtor = it => debtors.includes(nameKey(it.merchant).split(' ')[0]), GEN = new Set(['осоо', 'osoo', 'ооо', 'llc', 'mpay', 'bank', 'через', 'город', 'городок', 'перевод', 'оплата', 'покупка', 'магазин', 'платеж', 'сервис', 'центр', 'shop', 'store', 'online', 'global', 'paypal', 'bishkek', 'бишкек']);
   const pure = (m, min, share) => { let tot = 0, b = null; for (const n of m.values()) tot += n; for (const [c, n] of m) if (n >= min && n / tot >= share && okCat(c) && (!b || n > b.n)) b = { c, n, p: n / tot }; return b; };

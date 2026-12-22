@@ -290,21 +290,30 @@ function vOps() {
   ${q || fil ? `<small class="mut" style="display:block">Найдено: ${all}${sum ? ' · расходы ' + mv(sum) : ''}${all > 300 ? ' · показаны последние 300' : ''}</small>` : ''}${html || '<p class="mut" style="margin-top:20px">Операций нет.</p>'}</div>
   <button class="fab plus" onclick="openTx()" aria-label="Добавить">${ic('plus')}</button>`;
 }
-function vRep() {
-  const pre = repYear ? month.slice(0, 4) : month, type = repType, tot = new Map(), when = repYear ? pre : MONTHS[+month.slice(5) - 1] + ' ' + month.slice(0, 4); let sum = 0;
+// «Обзор»: spending, income and savings are always on the screen together; a tap on a figure opens its details.
+function repGroups(type, pre) {
+  const tot = new Map(); let sum = 0;
   for (const t of S.tx) {
     if (t.x || t.t !== type || !t.d.startsWith(pre)) continue;
     const p = topOf(catMap.get(t.cat))?.id || t.cat, v = val(t);
     if (!tot.has(p)) tot.set(p, { v: 0, ids: [], kids: new Map() });
     const o = tot.get(p); o.v += v; o.ids.push(t.id); sum += v; if (p !== t.cat) { const k = o.kids.get(t.cat) || o.kids.set(t.cat, { v: 0, ids: [] }).get(t.cat); k.v += v; k.ids.push(t.id); }
   }
-  const rows = [...tot].sort((a, b) => b[1].v - a[1].v), list = (label, ids) => LISTS.push([label + ' · ' + when, ids]) - 1, big = mv(sum);
-  const head = `<div class="r" style="margin-bottom:10px"><span class="h">Обзор</span><button class="pill" onclick="go('team')">${ic('users-group')} Команда</button></div>${monthNav()}
-  <div class="chips" style="justify-content:center;margin:12px 0"><button class="pill ${type === 'e' ? 'on' : ''}" onclick="repType='e';render()">Расходы</button><button class="pill ${type === 'i' ? 'on' : ''}" onclick="repType='i';render()">Доходы</button><button class="pill ${type === 's' ? 'on' : ''}" onclick="repType='s';render()">Отложили</button><button class="pill ${repYear ? 'on' : ''}" onclick="repYear=!repYear;render()">За год</button></div>`;
+  return { rows: [...tot].sort((a, b) => b[1].v - a[1].v), sum };
+}
+function repTiles(pre) {
+  const o = savedIn(pre), tile = (k, label, v, cls) => `<button class="tl ${repType === k ? 'on' : ''}" aria-pressed="${repType === k}" onclick="repType='${k}';render()"><small>${label}</small><b class="${cls}${v.length > 11 ? ' s' : ''}">${v}</b></button>`;
+  return `<div class="tls">${tile('e', 'Расходы', mv(o.e), '')}${tile('i', 'Доходы', mv(o.i), o.i ? 'pos' : '')}${tile('s', 'Отложили' + (o.pc != null && o.s >= 0 ? ' ' + pct(o.pc) : ''), sgn(o.s), o.s < 0 ? 'neg' : 'pos')}</div>`;
+}
+function vRep() {
+  const pre = repYear ? month.slice(0, 4) : month, type = repType, when = repYear ? pre : MONTHS[+month.slice(5) - 1] + ' ' + month.slice(0, 4);
+  const head = `<div class="r" style="margin-bottom:10px"><span class="h">Обзор</span><span class="chips"><button class="pill ${repYear ? 'on' : ''}" onclick="repYear=!repYear;render()">За год</button><button class="pill" onclick="go('team')">${ic('users-group')} Команда</button></span></div>${monthNav()}${repTiles(pre)}`;
   if (type === 's') return head + vSave(pre, when);
-  return head + saveLine(pre, when) + `<div class="cols rev"><div class="donut">${ring(rows.map(([id, o]) => [id, o.v]), sum, 5)}<div><div><small class="mut">${type === 'e' ? 'Расходы' : 'Доходы'}</small><div style="font-size:${big.length > 10 ? 17 : 20}px;font-weight:700">${big}</div></div></div></div>
+  const { rows, sum } = repGroups(type, pre), list = (label, ids) => LISTS.push([label + ' · ' + when, ids]) - 1, big = mv(sum), share = (v, all) => { const pc = all ? v / all * 100 : 0; return (pc < 1 ? '<1' : Math.round(pc)) + '%'; };
+  let inc = ''; if (type === 'e') { const g = repGroups('i', pre); inc = `<div class="card inc"><button class="r" style="width:100%" onclick="repType='i';render()"><b>Доходы</b><b class="${g.sum ? 'pos' : 'mut'}">${g.sum ? '+' : ''}${mv(g.sum)} ${ic('chevron-right')}</b></button>${g.rows.map(([id, o]) => { const c = catMap.get(id), name = c?.name || 'Без категории'; return `<button class="r kid" onclick="showList(${list(name, o.ids)})"><span class="cut">${ic(c ? catIcon(c) : 'dots')} ${esc(name)}</span><span>${mv(o.v)} <small class="mut">${share(o.v, g.sum)}</small></span></button>`; }).join('') || '<small class="mut" style="display:block;margin-top:6px">За этот период доходов ещё нет.</small>'}</div>`; }
+  return head + `<div class="cols rev"><div><div class="donut">${ring(rows.map(([id, o]) => [id, o.v]), sum, 5)}<div><div><small class="mut">${type === 'e' ? 'Расходы' : 'Доходы'}</small><div style="font-size:${big.length > 10 ? 17 : 20}px;font-weight:700">${big}</div></div></div></div>${inc}</div>
   <div class="card" style="padding:4px 14px">${rows.map(([id, o]) => { const c = catMap.get(id), pc = sum ? o.v / sum * 100 : 0, op = open.has(id), many = o.kids.size > 0, name = c?.name || 'Без категории';
-    return `<div class="rp"><button class="tx" onclick="${many ? `open.has('${id}')?open.delete('${id}'):open.add('${id}');render()` : `showList(${list(name, o.ids)})`}">${catBox(c)}<div class="n">${esc(name)}<div class="bar"><i style="width:${pc}%;background:${catColor(c)}"></i></div></div><div class="a">${mv(o.v)}<small>${pc < 1 ? '<1' : Math.round(pc)}%</small></div><span class="mut">${ic(many ? op ? 'chevron-up' : 'chevron-down' : 'chevron-right')}</span></button>
+    return `<div class="rp"><button class="tx" onclick="${many ? `open.has('${id}')?open.delete('${id}'):open.add('${id}');render()` : `showList(${list(name, o.ids)})`}">${catBox(c)}<div class="n">${esc(name)}<div class="bar"><i style="width:${pc}%;background:${catColor(c)}"></i></div></div><div class="a">${mv(o.v)}<small>${share(o.v, sum)}</small></div><span class="mut">${ic(many ? op ? 'chevron-up' : 'chevron-down' : 'chevron-right')}</span></button>
     ${op && many ? [...o.kids].sort((a, b) => b[1].v - a[1].v).map(([k, x]) => `<button class="r kid" onclick="showList(${list(catName(k), x.ids)})"><span>${ic(catIcon(catMap.get(k)))} ${esc(catMap.get(k)?.name)}</span><span>${mv(x.v)}</span></button>`).join('') + `<button class="r kid mut" onclick="showList(${list(name, o.ids)})"><span>Все операции: ${o.ids.length}</span><span>${ic('chevron-right')}</span></button>` : ''}</div>`; }).join('') || '<p class="mut">За этот период данных нет.</p>'}</div></div>
   <small class="mut" style="display:block;margin-top:10px">Нажмите на строку, чтобы увидеть операции. Суммы в других валютах пересчитаны по курсу на день записи.</small>`;
 }
@@ -313,11 +322,6 @@ function savedIn(pre) { const i = monthStats('i', pre).sum, e = monthStats('e', 
 const sgn = v => (v < 0 ? '−' : '+') + mv(Math.abs(v)), pct = v => v == null || v < -100 ? '—' : (v < 0 ? '−' : '') + Math.abs(Math.round(v)) + '%';
 const running = pre => today().startsWith(pre); // this month or this year: not everything is written yet
 const savedWord = (o, pre) => o.s < 0 && pre.length === 7 && running(pre) ? 'месяц ещё не закончился' : o.pc == null ? 'дохода не было' : o.s < 0 ? 'потрачено больше, чем заработано' : pct(o.pc) + ' от дохода';
-// One line on «Обзор»; a tap opens the months.
-function saveLine(pre, when) {
-  const o = savedIn(pre);
-  return `<button class="card ln" onclick="repType='s';render()" style="display:flex;align-items:center;gap:10px"><span style="flex:1;min-width:0"><small class="mut" style="display:block">Отложили · ${when}</small><b class="${o.s < 0 ? 'neg' : 'pos'}" style="font-size:17px">${sgn(o.s)}</b></span><span class="mut" style="text-align:right;font-size:13px">${savedWord(o, pre)}</span><span class="mut">${ic('chevron-right')}</span></button>`;
-}
 function vSave(pre, when) {
   const y = month.slice(0, 4), now = today().slice(0, 7), o = savedIn(pre), yr = savedIn(y);
   const ms = Array.from({ length: 12 }, (_, k) => y + '-' + pad(k + 1)).filter(m => m <= now).map(m => [m, savedIn(m)]).filter(([, v]) => v.i || v.e), max = Math.max(1, ...ms.map(([, v]) => Math.abs(v.s)));
@@ -414,11 +418,11 @@ const NOISE = new Set(['video', 'videos', 'видео', 'оплата', 'пре�
 // "3 videos Ivan" -> "Ivan": the person is what is left of the note without numbers and filler words.
 const noteWords = note => (note || '').split(/[\s,.;:+/()\-]+/).filter(w => w.length >= 3 && !/\d/.test(w) && !NOISE.has(w.toLowerCase()));
 const plural = (n, a, b, c) => n % 10 === 1 && n % 100 !== 11 ? a : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? b : c;
-const SERVICES = new RegExp(SERVICE_RE.source + '|gemini|credits?\\b|epidemic|software|subscription', 'i'), SVC = 'Программы и сервисы';
+const SERVICES = new RegExp(SERVICE_RE.source + '|gemini|credits?\\b|epidemic|software|subscription|программы', 'i'), SVC = 'Программы и сервисы';
 const LAT = { а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'e', ж: 'zh', з: 'z', и: 'i', й: 'y', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'h', ц: 'c', ч: 'ch', ш: 'sh', щ: 'sh', ъ: '', ы: 'y', ь: '', э: 'e', ю: 'yu', я: 'ya' };
 const lat = s => s.toLowerCase().replace(/[а-яё]/g, c => LAT[c]); // the same name in Cyrillic and Latin letters is one person
 function addPerson() { const v = (prompt('Имя человека, как вы пишете его в заметках') || '').trim(); if (!v) return; setS('people', [...new Set([...(S.settings.people || []), v])]); render(); }
-function teamCats() { const tops = live(S.cats).filter(c => c.type === 'exp' && (!c.parent || !catMap.has(c.parent))).sort(byOrder); return { tops, ids: S.settings.team || tops.filter(c => /stock photo|video editing/i.test(c.name)).map(c => c.id) }; }
+function teamCats() { const tops = live(S.cats).filter(c => c.type === 'exp' && (!c.parent || !catMap.has(c.parent))).sort(byOrder); return { tops, ids: S.settings.team || tops.filter(c => /stock photo|video editing|^(стоки|youtube)$/i.test(c.name)).map(c => c.id) }; }
 function teamToggle(id) { const { ids } = teamCats(); setS('team', ids.includes(id) ? ids.filter(x => x !== id) : [...ids, id]); render(); }
 function vTeam() {
   const pre = teamYear ? month.slice(0, 4) : month, { tops, ids } = teamCats(), G = new Map(), when = teamYear ? pre : MONTHS[+month.slice(5) - 1] + ' ' + month.slice(0, 4); let sum = 0;
