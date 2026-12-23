@@ -259,15 +259,15 @@ function tidy(st) {
 
 /* ---------- category guessing ---------- */
 const GUESS = [
-  [/yandex\.?go scooter|scooter|самокат/i, ['Scooter']], [/glovo|yandex eda|яндекс\.?\s?еда|dodo|kfc|burger|pizza|пицц|кафе|cafe|coffee|кофе|restaurant|ресторан/i, ['Fast food', 'Restaurant']],
+  [/yandex\.?go scooter|scooter|самокат/i, ['Scooter']], [/glovo|yandex eda|яндекс\.?\s?еда|dodo|kfc|burger|pizza|пицц|кафе|cafe|coffee|кофе/i, ['Fast food', 'Restaurant']], [/restaurant|ресторан|chaihana|чайхана|supara|супара|sushi|суши/i, ['Restaurant', 'Fast food']],
   [/yandex\.?\s?go|taxi|такси|namba/i, ['Taxi']], [/wildberries|taobao|ozon|aliexpress|lalafo/i, ['Shopping']],
-  [/globus|vkus market|narodn|народный|frunze|фрунзе|market|маркет|konbini|shoro|азия|tokoch/i, ['Groceries']], [/apteka|аптека|pharm/i, ['Pills', 'Health']],
+  [/globus|vkus market|narodn|народный|frunze|фрунзе|market|маркет|konbini|shoro|азия|tokoch/i, ['Groceries']], [/apteka|аптека|pharm/i, ['Pills', 'Health']], [/medistom|медистом|stomat|стомат|dental|dentos/i, ['Dentist', 'Health']], [/госпитал|больниц|поликлиник|клиник|clinic|hospital/i, ['Health']],
   [/avtomoyka|автомойк|парковк|parking|азс|gazprom/i, ['Car']], [/megacom|мегаком|beeline|nur telecom/i, ['Mobile']], [/saima|aknet|megaline|интернет/i, ['Internet']],
   [/e-visa|viator|getyourguide|airbnb|booking|agoda|hotel|отель/i, ['Vacation']], [/kiwi\.com|mtravel|wingie|pegasus|airlines|aviasales|turkish air|ajet/i, ['Airplane']], [/upwork/i, ['YouTube Video Editing', 'Fees']],
   [/mykid|детский сад|kindergarten/i, ['Kindergarten']], [/бытовая химия/i, ['Washing and cleaning']], [/gym|fitness|hevy/i, ['Sport']],
   [/adobe|topaz|cloudflare|workspace|higgsfield|elevenlabs|artlist|vidiq|trello|openai|chatgpt|spotify|google|canva|envato|capcut|anthropic|claude/i, ['Software']], [/комисси/i, ['Fees']]
 ];
-const RU = { 'Scooter': 'Самокат', 'Fast food': 'Фастфуд', 'Restaurant': 'Кафе', 'Taxi': 'Такси', 'Shopping': 'Покупки', 'Groceries': 'Продукты', 'Pills': 'Лекарства', 'Health': 'Здоровье', 'Car': 'Машина', 'Mobile': 'Связь', 'Internet': 'Интернет', 'Vacation': 'Отпуск', 'Airplane': 'Авиабилеты', 'YouTube Video Editing': 'YouTube', 'Fees': 'Комиссии', 'Kindergarten': 'Садик', 'Washing and cleaning': 'Стирка и уборка', 'Sport': 'Спорт', 'Software': 'Программы' };
+const RU = { 'Scooter': 'Самокат', 'Fast food': 'Фастфуд', 'Restaurant': 'Кафе', 'Taxi': 'Такси', 'Shopping': 'Покупки', 'Groceries': 'Продукты', 'Pills': 'Лекарства', 'Dentist': 'Стоматолог', 'Health': 'Здоровье', 'Car': 'Машина', 'Mobile': 'Связь', 'Internet': 'Интернет', 'Vacation': 'Отпуск', 'Airplane': 'Авиабилеты', 'YouTube Video Editing': 'YouTube', 'Fees': 'Комиссии', 'Kindergarten': 'Садик', 'Washing and cleaning': 'Стирка и уборка', 'Sport': 'Спорт', 'Software': 'Программы' };
 
 if (typeof module !== 'undefined') module.exports = { readBiff, parseMbank, parseXml, parseDemir, parseTable, parsePdf, readXlsx, tidy, isOwn, amtOf, GUESS, OWN_DEFAULT };
 
@@ -315,6 +315,8 @@ function realFrom(st) {
   const l = S.settings.real?.list, a = st.bank + ':' + st.acct, d = st.items.reduce((m, i) => i.d > m ? i.d : m, ''), x = l?.find(q => q.a === a && q.c === st.cur); if (!x || st.close == null || d < x.d || d === x.d && x.s !== d) return; // a balance typed by hand on that day is newer
   setS('real', { list: l.map(q => q === x ? { ...x, v: st.close, d, s: d } : q) });
 }
+// The category for things the owner does not remember. It is an answer about one operation, never a rule for the next ones.
+const isUnk = id => !!id && (id === S.settings.unk || /^не помню$/i.test(catMap.get(id)?.name || ''));
 // Decide what every operation is. Operations the user already answered (ans) stay as they are.
 function classify(P) {
   reindex();
@@ -322,15 +324,15 @@ function classify(P) {
   const pool = S.tx.filter(t => !t.x && t.t !== 'x' && accMap.has(t.acc) && !t.id.startsWith('imp:') && (!P.from || t.d >= iso(new Date(Date.parse(P.from + 'T12:00') - 7 * 864e5)))).map(t => ({ t, c: accMap.get(t.acc).cur, n: dayN(t.d), used: false }));
   const expCats = live(S.cats).filter(c => c.type === 'exp');
   const byName = (list, names) => { for (const n of names) { const c = list.find(c => [n, RU[n]].some(x => x && c.name.trim().toLowerCase() === x.toLowerCase())); if (c) return c.id; } return ''; };
-  const words = new Map(), names = new Map(), nameKey = s => s.toLowerCase().replace(/^перевод:\s*/, '').replace(/[^a-zа-яё0-9]+/gi, ' ').trim(), debtors = debts().filter(p => Object.values(p.net).some(v => Math.abs(v) > .004)).map(p => p.name.toLowerCase().split(/\s+/)[0]).filter(w => w.length > 3);
+  const words = new Map(), names = new Map(), nameKey = s => s.toLowerCase().replace(/^перевод:\s*/, '').replace(/[^a-zа-яё0-9]+/gi, ' ').trim(), val0 = t => t.k || conv(t.amt, accMap.get(t.acc)?.cur || BASE, BASE), debtors = debts().filter(p => Object.values(p.net).some(v => Math.abs(v) > .004)).map(p => p.name.toLowerCase().split(/\s+/)[0]).filter(w => w.length > 3);
   const toDebtor = it => debtors.includes(nameKey(it.merchant).split(' ')[0]), GEN = new Set(['осоо', 'osoo', 'ооо', 'llc', 'mpay', 'bank', 'через', 'город', 'городок', 'перевод', 'оплата', 'покупка', 'магазин', 'платеж', 'сервис', 'центр', 'shop', 'store', 'online', 'global', 'paypal', 'bishkek', 'бишкек']);
   const pure = (m, min, share) => { let tot = 0, b = null; for (const n of m.values()) tot += n; for (const [c, n] of m) if (n >= min && n / tot >= share && okCat(c) && (!b || n > b.n)) b = { c, n, p: n / tot }; return b; };
-  for (const t of S.tx) { if (t.x || t.t !== 'e' || !t.note) continue; if (t.id.startsWith('imp:') && t.cat !== S.settings.small?.cat) { const k = nameKey(t.note), m = names.get(k) || names.set(k, new Map()).get(k); m.set(t.cat, (m.get(t.cat) || 0) + 1); } for (const w of t.note.toLowerCase().split(/[^a-zа-яё0-9]+/i)) if (w.length >= 3 && !/^\d+$/.test(w)) { const m = words.get(w) || words.set(w, new Map()).get(w); m.set(t.cat, (m.get(t.cat) || 0) + 1); } }
+  const peak = new Map(); for (const t of S.tx) { if (t.x || t.t !== 'e' || !t.note || isUnk(t.cat)) continue; if (t.id.startsWith('imp:')) { const k = nameKey(t.note), v = val0(t); if (v > (peak.get(k) || 0)) peak.set(k, v); } if (t.id.startsWith('imp:') && t.cat !== S.settings.small?.cat) { const k = nameKey(t.note), m = names.get(k) || names.set(k, new Map()).get(k); m.set(t.cat, (m.get(t.cat) || 0) + 1); } for (const w of t.note.toLowerCase().split(/[^a-zа-яё0-9]+/i)) if (w.length >= 3 && !/^\d+$/.test(w)) { const m = words.get(w) || words.set(w, new Map()).get(w); m.set(t.cat, (m.get(t.cat) || 0) + 1); } }
   const okCat = id => catMap.has(id) && !catMap.get(id).x && !catMap.get(id).h;
   const RULES = live(S.rules || []).slice().sort((a, b) => (b.lo != null) - (a.lo != null) || b.kw.length - a.kw.length), topOf = id => catMap.get(id)?.parent || id;
   const guess = it => {
     const text = (it.merchant + ' ' + it.desc).toLowerCase();
-    for (const r of RULES) if (text.includes(r.kw) && inBand(r, it) && (r.cat === 'own' || (okCat(r.cat) && (catMap.get(r.cat).type === 'exp') === (it.dir === 'out')))) return r.cat;
+    for (const r of RULES) if (!isUnk(r.cat) && text.includes(r.kw) && inBand(r, it) && (r.cat === 'own' || (okCat(r.cat) && (catMap.get(r.cat).type === 'exp') === (it.dir === 'out')))) return r.cat;
     if (it.dir === 'in') return '';
     const person = /^Перевод:/.test(it.merchant), whole = names.get(nameKey(it.merchant)), w0 = whole && pure(whole, 1, .6); if (w0) return w0.c;
     if (person && toDebtor(it)) return ''; // the owner may be lending more: ask
@@ -360,11 +362,13 @@ function classify(P) {
   const moveOf = it => it.fx && P.cur === BASE && usd ? { o: usd.id, amt: r2(it.amt / it.fx) } : it.dir === 'out' && /Пополнение депозита/i.test(it.desc) && depo.length === 1 ? { o: depo[0].id, amt: it.amt } : null;
   const moved = S.tx.filter(t => !t.x && t.t === 'x' && !t.id.startsWith('imp:')).map(t => ({ t, n: dayN(t.d) })), small = S.settings.small, inBand = (r, it) => r.lo == null || it.dir === 'out' && it.amt >= r.lo && it.amt <= r.hi;
   const eq = (a, b) => Math.abs(a - b) < 0.011, near = (a, b, p) => Math.abs(a - b) <= p * Math.max(a, b);
+  // A transfer much bigger than anything this person has ever got may be for something else. Small sums are never asked about.
+  const tooBig = it => { if (it.dir !== 'out' || it.own || it.dup || it.auto || it.sub || it.sid || !it.cat || !/^Перевод:.*\s[А-ЯЁA-Z]\.?$/.test(it.merchant) || shareOf(catMap.get(it.cat))) return false; const v = conv(it.amt, P.cur, BASE), p = peak.get(nameKey(it.merchant)); return p > 0 && v >= 10000 && v > p * 3; };
   // Shares are paid about once a month: a sum well above the biggest one of the last year, or a second payment within two weeks, is not the usual share.
   const oddShare = (it, n) => {
     if (it.dir !== 'out' || it.own || it.dup || it.auto || it.sub || !it.cat || !shareOf(catMap.get(it.cat))) return false;
     const v = conv(it.amt, P.cur, BASE), past = S.tx.filter(t => !t.x && t.t === 'e' && t.cat === it.cat && accMap.has(t.acc)).map(t => ({ n: dayN(t.d), v: conv(t.amt, accMap.get(t.acc).cur, BASE) })).filter(p => p.n <= n && p.n > n - 366), top = Math.max(0, ...past.map(p => p.v)); if (past.length < 3) return false;
-    return v > top * 1.25 || v > top * .2 && (past.some(p => p.n >= n - 14 && p.v > top * .1) || P.items.some(o => o !== it && o.dir === 'out' && !o.dup && !o.auto && o.cat === it.cat && dayN(o.d) <= n && dayN(o.d) >= n - 14 && (o.d < it.d || conv(o.amt, P.cur, BASE) < v) && conv(o.amt, P.cur, BASE) > top * .1));
+    return v > top * 1.6 || v > top * .2 && (past.some(p => p.n >= n - 14 && p.v > top * .1) || P.items.some(o => o !== it && o.dir === 'out' && !o.dup && !o.auto && o.cat === it.cat && dayN(o.d) <= n && dayN(o.d) >= n - 14 && (o.d < it.d || conv(o.amt, P.cur, BASE) < v) && conv(o.amt, P.cur, BASE) > top * .1));
   };
   for (const it of P.items) {
     it.have = have.has(it.key); if (it.ans || it.have || (P.from && it.d < P.from)) continue;
@@ -390,7 +394,7 @@ function classify(P) {
     }
     if (it.dir === 'in' && it.cat && !it.dup && !it.auto && !it.nodup) { const w = pool.filter(p => !p.used && p.t.t === 'i' && p.t.cat === it.cat && Math.abs(p.n - n) <= 31 && near(conv(p.t.amt, p.c, P.cur), it.amt, .08)).sort((a, b) => Math.abs(a.n - n) - Math.abs(b.n - n))[0]; if (w && w.c === P.cur && eq(w.t.amt, it.amt)) { w.used = true; it.auto = true; } else if (w) { w.used = true; it.dup = true; it.dupOf = [catName(w.t.cat), w.t.note, money(w.t.amt, w.c), dm(w.t.d)].filter(Boolean).join(', '); } }
     if (!it.cat && !it.own && !it.dup && !it.sub && it.dir === 'out' && !toDebtor(it) && small && okCat(small.cat) && conv(it.amt, P.cur, BASE) <= small.max) it.cat = it.guess = small.cat;
-    it.odd = oddShare(it, n) ? 1 : 0;
+    it.odd = oddShare(it, n) ? 1 : tooBig(it) ? 2 : 0;
     it.q = !it.own && !it.auto && !it.sub && (it.dup || !it.cat || !!it.odd); // unclear: ask the user
     it.on = !it.own && !it.q && !it.auto && !it.sub;
   }
@@ -403,7 +407,7 @@ function impKeep(f) { const y = $('#main').scrollTop; f(); saveImp(); render(); 
 function vImp() {
   if (!IMP) return vMore();
   const all = impList(), qs = all.filter(i => i.q && !i.have), subs = all.filter(i => i.sub && !i.sub.ans && !i.have), list = all.filter(i => !impOpen(i)), a = accMap.get(IMP.acc), on = list.filter(i => i.on && !i.have), n = on.length, left = qs.length + subs.length, sum = on.reduce((s, i) => s + (i.dir === 'out' && !i.move ? i.amt : 0), 0);
-  const qText = i => i.odd && !i.dup ? 'Похоже на долю автора «' + esc(catMap.get(i.cat)?.name) + '», но сумма или день необычные. Это доля или вы дали в долг?' : i.dup ? 'Похоже, это уже записано: ' + esc(i.dupOf || '') : i.dir === 'in' ? 'Это доход или вы сами себе закинули?' : /^Перевод/.test(i.merchant) ? 'Перевод человеку — это расход? В какую категорию?' : 'Куда отнести этот расход?';
+  const qText = i => i.odd === 2 && !i.dup ? 'Обычно этому человеку вы платите намного меньше. Это «' + esc(catMap.get(i.cat)?.name) + '» или что-то другое?' : i.odd && !i.dup ? 'Похоже на долю автора «' + esc(catMap.get(i.cat)?.name) + '», но сумма или день необычные. Это доля или вы дали в долг?' : i.dup ? 'Похоже, это уже записано: ' + esc(i.dupOf || '') : i.dir === 'in' ? 'Это доход или вы сами себе закинули?' : /^Перевод/.test(i.merchant) ? 'Перевод человеку — это расход? В какую категорию?' : 'Куда отнести этот расход?';
   const cnt = f => list.filter(f).length, opts = t => catOpts(t).map(([v, nm]) => `<option value="${v}">${esc(nm.trim())}</option>`).join(''), oe = opts('exp'), oi = opts('inc');
   const badge = i => i.move && !i.have ? (i.auto ? 'уже записано: ' : '') + (i.fx ? 'обмен по курсу ' + num(i.fx) + ', ' : 'на вклад, ') + esc(accMap.get(i.move.o)?.name || '') : i.debt ? '<span class="pos">' + (i.dir === 'in' ? 'вернули долг: ' : 'в долг: ') + esc(i.debt) + '</span>' : i.have ? 'уже загружено' : i.auto ? 'уже записано как подписка' : i.sid && i.repl ? 'подписка, заменит запись приложения' : i.sid ? 'подписка' : i.own ? 'перевод себе' : i.ans === 'skip' ? 'не учитывать' : i.dir === 'in' ? '<span class="pos">поступление</span>' : '';
   setTimeout(() => document.querySelectorAll('#main select[data-k]').forEach(s => { const it = IMP?.items.find(i => i.key === s.dataset.k); if (it) s.value = it.cat; }), 0);
@@ -425,8 +429,8 @@ function vImp() {
     <div class="r"><b class="cut">${esc(i.merchant)}</b>${amt(i)}</div>
     <small class="mut">${dm(i.d)} · ${esc(i.desc.slice(0, 70))}</small>
     <div style="margin:8px 0">${qText(i)}</div>
-    <div class="chips">${i.dup ? `<button class="qb w" onclick="impAns('${i.key}','skip')">Да, уже записано</button><button class="qb" onclick="impAns('${i.key}','new')">Нет, это другая операция</button>` : `${i.odd ? `<button class="qb w" onclick="impAns('${i.key}','cat','${i.cat}')">Да, это доля</button>` : ''}<select class="qb ${i.odd ? '' : 'w'}" style="max-width:100%" onchange="impAns('${i.key}','cat',this.value)"><option value="">${i.dir === 'in' ? 'Доход → категория' : 'Расход → категория'}</option>${i.dir === 'out' ? oe : oi}</select>
-    <button class="qb" onclick="impAns('${i.key}','debt')">${i.dir === 'in' ? 'Вернули долг' : 'Дал в долг'}</button><button class="qb" onclick="impAns('${i.key}','own')">Это я себе</button><button class="qb" onclick="impAns('${i.key}','skip')">Не учитывать</button>`}</div></div>`).join('')}` : ''}
+    <div class="chips">${i.dup ? `<button class="qb w" onclick="impAns('${i.key}','skip')">Да, уже записано</button><button class="qb" onclick="impAns('${i.key}','new')">Нет, это другая операция</button>` : `${i.odd ? `<button class="qb w" onclick="impAns('${i.key}','cat','${i.cat}')">${i.odd === 2 ? 'Да, «' + esc(catMap.get(i.cat)?.name) + '»' : 'Да, это доля'}</button>` : ''}<select class="qb ${i.odd ? '' : 'w'}" style="max-width:100%" onchange="impAns('${i.key}','cat',this.value)"><option value="">${i.dir === 'in' ? 'Доход → категория' : 'Расход → категория'}</option>${i.dir === 'out' ? oe : oi}</select>
+    <button class="qb" onclick="impAns('${i.key}','debt')">${i.dir === 'in' ? 'Вернули долг' : 'Дал в долг'}</button><button class="qb" onclick="impAns('${i.key}','own')">Это я себе</button>${i.dir === 'out' && live(S.cats).some(c => isUnk(c.id)) ? `<button class="qb" onclick="impAns('${i.key}','cat','${live(S.cats).find(c => isUnk(c.id)).id}')">Не помню</button>` : ''}<button class="qb" onclick="impAns('${i.key}','skip')">Не учитывать</button>`}</div></div>`).join('')}` : ''}
   ${left ? '<small class="mut" style="display:block;margin:4px 0 14px">Ответы запоминаются. Можно ответить на часть, закрыть приложение и вернуться позже: вопросы останутся.</small>' : ''}
   <div class="chips" style="margin-bottom:10px"><span class="pill on">К добавлению: ${n}</span><span class="pill">себе: ${cnt(i => i.own)}</span><span class="pill">уже есть: ${cnt(i => i.have || i.auto)}</span></div>
   <div class="card" style="padding:4px 18px">${list.map(i => `<div class="tx" style="align-items:flex-start"><input type="checkbox" style="width:22px;height:22px;margin-top:6px;flex:none" ${i.on ? 'checked' : ''} ${i.have ? 'disabled' : ''} onchange="impToggle('${i.key}',this.checked)">
@@ -440,7 +444,7 @@ function impDrop() { const n = impCount(IMP); if (!confirm(n ? `Убрать в�
 function impToggle(k, v) { const it = IMP.items.find(i => i.key === k); if (it) impKeep(() => { it.on = v; it.ans = it.ans || 'man'; }); }
 function impCat(k, v) { const it = IMP.items.find(i => i.key === k); if (it) { it.cat = v; it.ans = it.ans || 'man'; saveImp(); } }
 const impKw = it => it.merchant.toLowerCase().replace(/^перевод:\s*/, '').trim();
-function impRule(kw, cat) { if (kw.length < 3) return; S.rules = S.rules || []; const r = S.rules.find(r => r.kw === kw); if (r) { Object.assign(r, { cat, u: Date.now() }); delete r.x; } else S.rules.push({ id: uid(), kw, cat, u: Date.now() }); }
+function impRule(kw, cat) { if (kw.length < 3 || isUnk(cat)) return; S.rules = S.rules || []; const r = S.rules.find(r => r.kw === kw); if (r) { Object.assign(r, { cat, u: Date.now() }); delete r.x; } else S.rules.push({ id: uid(), kw, cat, u: Date.now() }); }
 // The user's answer to one unclear operation; the same answer goes to the other open questions about the same payee.
 function impAns(k, how, v) {
   const it = IMP.items.find(i => i.key === k); if (!it || (how === 'cat' && !v)) return;
