@@ -198,14 +198,14 @@ addEventListener('popstate', e => {
 const TM = '<svg viewBox="0 0 24 24" aria-hidden="true"><g fill="currentColor"><rect x="3.5" y="4" width="17" height="4.2" rx="1.2"/><rect x="9.9" y="4" width="4.2" height="16.500" rx="1.2"/><rect x="6.8" y="11.6" width="10.4" height="2.4" rx="1"/></g></svg>';
 function drawNav() {
   const items = [['accs', 'wallet', 'Счета'], ['home', 'chart-donut', 'Категории'], ['ops', 'receipt', 'Операции'], ['debts', 'heart-handshake', 'Долги'], ['rep', 'chart-bar', 'Обзор'], ['team', 'users-group', 'Команда', 1], ['subs', 'repeat', 'Подписки', 1], ['more', 'dots', 'Ещё', 1]];
-  const phone = innerWidth < 900, cur = { cats: 'more', cat: 'more', curs: 'more', sec: 'more', sync: 'more', look: phone ? 'more' : 'look', imp: 'home', real: 'accs', team: phone ? 'rep' : 'team', trips: 'rep' }[view] || view;
+  const phone = innerWidth < 900, cur = { co: 'home', cats: 'more', cat: 'more', curs: 'more', sec: 'more', sync: 'more', look: phone ? 'more' : 'look', imp: 'home', real: 'accs', team: phone ? 'rep' : 'team', trips: 'rep' }[view] || view;
   $('#nav').innerHTML = '<div class="brand"><i>' + TM + '</i>T-Money</div><div class="tabs">' + items.map(([v, i, n, desk]) =>
     `<button class="${desk ? 'desk ' : ''}${cur === v ? 'on' : ''}" onclick="go('${v}')"><b>${ic(i)}</b>${n}</button>`).join('') + '</div><button class="lkb desk '+(cur==='look'?'on':'')+'" onclick="go(\'look\')" title="Дизайн" aria-label="Дизайн"><b>' + ic('palette') + '</b><span>Дизайн</span></button><button class="fabb desk" onclick="openTx()">' + ic('plus') + 'Добавить</button>';
 }
 function render() {
   reindex(); recPaid(); drawNav(); LISTS = [];
   const empty = !live(S.accounts).length;
-  $('#main').innerHTML = empty && view !== 'sync' ? vWelcome() : ({ home: vHome, ops: vOps, rep: vRep, subs: vSubs, accs: vAccs, more: vMore, trips: vTrips, cats: vCats, cat: vCat, curs: vCurs, sec: vSec, sync: vSync, imp: vImp, debts: vDebts, team: vTeam, real: vReal, look: vLook })[view]();
+  $('#main').innerHTML = empty && view !== 'sync' ? vWelcome() : ({ home: vHome, co: vCatOps, ops: vOps, rep: vRep, subs: vSubs, accs: vAccs, more: vMore, trips: vTrips, cats: vCats, cat: vCat, curs: vCurs, sec: vSec, sync: vSync, imp: vImp, debts: vDebts, team: vTeam, real: vReal, look: vLook })[view]();
   if (L.hide) maskSums(); fitNames(); tint();
 }
 // «Скрывать суммы»: also the sums inside notes, names of subscriptions and foreign-currency prices.
@@ -241,11 +241,14 @@ function txRow(t) {
   if (DEBT[t.t]) return `<button class="tx" onclick="editDebt('${t.id}')">${box('heart-handshake')}<div class="n">${DEBT[t.t][0]}: ${esc(t.who)}<small>${esc([t.note, a?.name].filter(Boolean).join(' · '))}</small></div><div class="a ${DEBT[t.t][1] > 0 ? 'pos' : ''}">${DEBT[t.t][1] > 0 ? '+' : '−'}${money(t.amt, a?.cur)}</div></button>`;
   if (t.t === 'x') { const b = accMap.get(t.to); return `<button class="tx" onclick="openTx('${t.id}')">${box('arrows-exchange')}<div class="n">${esc(a?.name)} → ${esc(b?.name)}<small>${esc(t.note || 'Обмен')}</small></div><div class="a">${money(t.amt, a?.cur)}<small>${money(t.toAmt, b?.cur)}</small></div></button>`; }
   const sv = srvT(t), subl = [sv && !(view === 'ops' && fil) ? c.name : '', t.orig ? num(t.orig.a, t.orig.c) + ' ' + sym(t.orig.c) : '', sv && (rawNote(t) || t.note.toLowerCase() === sv.toLowerCase()) ? '' : t.note, a?.name, t.rid || t.sid ? 'подписка' : '', t.t === 'e' && flowOf(t) === 'i' ? 'доля автора, не расход' : ''].filter(Boolean).join(' · ');
+  if (view === 'co') { const kid = t.cat !== sub ? c?.name || '' : '', nm = opName(t); return `<button class="tx" onclick="openTx('${t.id}')">${catBox(c)}<div class="n">${esc(nm || kid || c?.name)}<small>${esc([nm && kid !== nm ? kid : '', t.orig ? num(t.orig.a, t.orig.c) + ' ' + sym(t.orig.c) : '', a?.name, t.rid || t.sid ? 'подписка' : '', t.t === 'e' && flowOf(t) === 'i' ? 'доля автора, не расход' : ''].filter(Boolean).join(' · '))}</small></div><div class="a ${t.t === 'i' ? 'pos' : ''}">${t.t === 'i' ? '+' : '−'}${money(t.amt, a?.cur)}</div></button>`; }
   return `<button class="tx" onclick="openTx('${t.id}')">${catBox(c)}<div class="n">${esc(sv || catName(t.cat))}<small>${esc(subl)}</small></div><div class="a ${t.t === 'i' ? 'pos' : ''}">${t.t === 'i' ? '+' : '−'}${money(t.amt, a?.cur)}</div></button>`;
 }
 let teamYear = true;
 const yearMode = () => (repYear && view === 'rep') || (teamYear && view === 'team');
-function monthNav() { const [y, m] = month.split('-').map(Number); return `<div class="r mn"><button class="ib" onclick="shiftMonth(-1)" aria-label="Назад">${ic('chevron-left')}</button><b>${yearMode() ? y : MONTHS[m - 1] + ' ' + y}</b><button class="ib" onclick="shiftMonth(1)" aria-label="Вперёд">${ic('chevron-right')}</button></div>`; }
+function monthNav() { const [y, m] = month.split('-').map(Number); const n = today(), far = yearMode() ? y !== +n.slice(0, 4) : month !== n.slice(0, 7), t = yearMode() ? 'К этому году' : 'К этому месяцу';
+  return `<div class="r mn"><button class="ib pv" onclick="shiftMonth(-1)" aria-label="Назад">${ic('chevron-left')}</button><b>${yearMode() ? y : MONTHS[m - 1] + ' ' + y}</b><button class="ib nx" onclick="shiftMonth(1)" aria-label="Вперёд">${ic('chevron-right')}</button>${far ? `<button class="now" onclick="toNow()" aria-label="${t}" title="${t}"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M4 7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM16 3v3M8 3v3"/><text x="12" y="17.4" text-anchor="middle" fill="currentColor" font-size="10.5" font-weight="800">${+n.slice(8)}</text></svg></button>` : ''}</div>`; }
+function toNow() { const n = today().slice(0, 7), d = month < n ? 1 : -1; month = n; render(); slideIn(d); }
 function shiftMonth(n) { const [y, m] = month.split('-').map(Number); const d = yearMode() ? new Date(y + n, m - 1, 1) : new Date(y, m - 1 + n, 1); month = iso(d).slice(0, 7); render(); slideIn(n); }
 // The new month slides in from the side it came from.
 function slideIn(n) {
@@ -269,6 +272,20 @@ addEventListener('touchend', e => {
   const t = e.changedTouches[0], dx = t.clientX - s.x, dy = t.clientY - s.y;
   if (Math.abs(dx) >= 60 && Math.abs(dx) > 1.8 * Math.abs(dy) && Date.now() - s.t < 800 && $('#main .mn')) shiftMonth(dx < 0 ? 1 : -1);
 }, { passive: true });
+
+// Holding a finger on a category (or the right mouse button) opens its operations of the month. A short tap works as before.
+let lpT = 0, lpAt = null, lpOff = false; // lpOff: the list is open and the finger is still down, so letting go must not press what is under it now
+const lpStop = () => { clearTimeout(lpT); lpAt = null; };
+function lpOpen(el) { lpStop(); swipeAt = null; if (!el.isConnected) return; lpOff = true; document.documentElement.classList.add('hold'); try { navigator.vibrate?.(15); } catch { } go('co', el.dataset.lp); }
+addEventListener('pointerdown', e => {
+  lpStop(); lpOff = false; document.documentElement.classList.remove('hold'); const el = e.isPrimary && e.button === 0 && e.target.closest?.('[data-lp]'); if (!el) return;
+  const me = lpAt = { x: e.clientX, y: e.clientY, t: e.timeStamp, el }; lpT = setTimeout(() => requestAnimationFrame(() => { if (lpAt === me) lpOpen(el); }), 450); // after a busy moment the finger's moves come first
+}, true);
+addEventListener('pointermove', e => { if (lpAt && Math.hypot(e.clientX - lpAt.x, e.clientY - lpAt.y) > 10) lpStop(); }, true);
+addEventListener('pointerup', e => { if (lpAt && e.timeStamp - lpAt.t >= 450) lpOpen(lpAt.el); else lpStop(); }, true); // held long enough, only the phone was too busy to answer in time
+addEventListener('pointercancel', lpStop, true);
+addEventListener('click', e => { if (lpOff && e.detail) { e.preventDefault(); e.stopPropagation(); } lpOff = false; }, true);
+addEventListener('contextmenu', e => { const el = e.target.closest?.('[data-lp]'); if (el || lpOff) e.preventDefault(); if (el && !lpOff) lpOpen(el); }, true);
 
 /* ---------- look: four styles, light and dark. Chosen on every device separately ---------- */
 const STYLES = { les: ['Лес и лайм', 'тёмно-зелёный и лайм', 1], neon: ['Неон', 'чёрный и светящийся лайм'], stopka: ['Стопка', 'категории яркими картами', 1], karty: ['Карты', 'счета как банковские карты', 1] }; // 1: there is a light version too
@@ -426,8 +443,8 @@ function monthStats(type, pre) {
 }
 const homeType = () => repType === 'i' ? 'i' : 'e';
 const flip = "repType=repType==='i'?'e':'i';";
-// A circle of a category: tap it to enter an amount.
-const catCell = (c, v) => `<button onclick="openTx(null,null,'${c.id}')"><div class="nm">${esc(c.name)}</div><div class="ci cc ${v ? 'fl' : ''}" style="${catVars(c)}">${ic(catIcon(c))}</div><small class="${v ? '' : 'mut'}">${v ? mv(v) : '0'}</small></button>`;
+// A circle of a category: tap it to enter an amount, hold it to see its operations.
+const catCell = (c, v) => `<button data-lp="${c.id}" onclick="openTx(null,null,'${c.id}')"><div class="nm">${esc(c.name)}</div><div class="ci cc ${v ? 'fl' : ''}" style="${catVars(c)}">${ic(catIcon(c))}</div><small class="${v ? '' : 'mut'}">${v ? mv(v) : '0'}</small></button>`;
 const moreCell = n => `<button onclick="showAll=!showAll;render()"><div class="nm">${showAll ? 'Свернуть' : 'Ещё ' + n}</div><div class="ci">${ic(showAll ? 'chevron-up' : 'chevron-down')}</div><small>&nbsp;</small></button>`;
 function homeTail() {
   const soon = iso(new Date(Date.now() + 3 * 864e5)), due = live(S.rec).filter(r => r.active && r.next <= soon).sort((a, b) => a.next < b.next ? -1 : 1), qn = IMPS.reduce((s, p) => s + impCount(p), 0), ds = debtSummary();
@@ -455,14 +472,14 @@ function homeGrid() {
   const donut = `<button class="dn ${shown.length < 8 ? 'top' : ''}" onclick="${flip}render()" aria-label="Показать ${type === 'e' ? 'доходы' : 'расходы'}">${ring([...tot].filter(([, v]) => v > 0), [...tot.values()].reduce((s, v) => s + Math.max(0, v), 0), 3.6)}<div><div><small class="mut">${type === 'e' ? 'Расходы' : 'Доходы'}</small><div class="g" style="font-size:${big.length > 10 ? 15 : 20}px">${big}</div><small class="${type === 'e' && other >= 0 ? 'pos' : 'mut'}">${sgn(type === 'e' ? other : -other)}</small></div></div></button>`;
   return `<div class="home"><div><div class="hero sm"><div class="r hd"><button class="tt" onclick="go('accs')"><span class="hl">Все счета</span><span class="g fit">${mv(totalAll())}</span></button>${headIcons()}</div>${monthNav()}</div>
   <div class="sl"><div class="cg ${shown.length < 4 ? 'few' : ''}" ${shown.length < 4 ? `style="--n:${shown.length || 1}"` : ''}>${donut}${cells}</div>${type === 'i' ? siteCells() : ''}</div>
-  ${L.lastAcc ? '' : `<small class="mut" style="display:block;text-align:center;margin-top:14px">Нажмите на категорию, чтобы записать ${type === 'e' ? 'расход' : 'доход'}. Круг в центре переключает расходы и доходы.</small>`}
+  ${L.lastAcc ? '' : `<small class="mut" style="display:block;text-align:center;margin-top:14px">Нажмите на категорию, чтобы записать ${type === 'e' ? 'расход' : 'доход'}, подержите палец, чтобы увидеть её операции. Круг в центре переключает расходы и доходы.</small>`}
   ${T.stmt}</div>
   <div>${T.due}${T.debts}<div class="card deskb" style="padding:12px 18px"><div class="r"><b>Последние операции</b><button class="mut" onclick="go('ops')">все ${ic('chevron-right')}</button></div>${sortedTx().slice(0, 9).map(txRow).join('')}</div></div></div>${FAB}`;
 }
 // Header of «Категории» in «Неон» and «Стопка»: the sum of the month, income and savings beside it.
 function sumHead(type, sum) {
   const o = savedIn(month), pc = o.s >= 0 && o.pc != null ? ' ' + pct(o.pc) : '', e = type === 'e';
-  return `<div class="r mh">${monthNav()}<button class="mut deskb" onclick="go('accs')">всего <b>${mv(totalAll())}</b></button><span class="phb">${headIcons()}</span></div>
+  return `<div class="r mh shd0">${monthNav()}<button class="mut deskb" onclick="go('accs')">всего <b>${mv(totalAll())}</b></button><span class="phb">${headIcons()}</span></div>
   <div class="shd sl"><button class="sb1" onclick="${flip}render()"><span class="mut">${e ? 'Расходы' : 'Доходы'}</span><span class="g fit xl">${mv(sum)}</span></button><div class="sts"><button onclick="${flip}render()"><span>${e ? 'Доходы' : 'Расходы'}</span><b>${mv(e ? o.i : o.e)}</b></button><button onclick="repType='s';repYear=false;go('rep')"><span>${o.s < 0 ? 'Разница' : 'Отложили' + pc}</span><b class="${o.s < 0 ? 'neg' : 'pos'}">${sgn(o.s)}</b></button></div></div>`;
 }
 // Categories without operations this month, to write into them with one tap.
@@ -477,7 +494,7 @@ function inside(id, o, name, n) {
 }
 function homeNeon() {
   const type = homeType(), G = repGroups(type, month), W = pageW(), desk = innerWidth >= 900, T = homeTail(), mx = Math.max(0, G.rows[0]?.[1].v || 0) || 1;
-  const pills = G.rows.map(([id, o], k) => { const c = catMap.get(id), nm = c?.name || 'Без категории', op = open.has(id); return `<div class="np ${k ? '' : 'f'} ${op ? 'op' : ''}"><button class="r" aria-expanded="${op}" onclick="tog('${id}')"><i style="width:${Math.max(desk ? 11 : 12, o.v / mx * 100).toFixed(1)}%;--a:${Math.max(.12, .36 - k * .022).toFixed(3)}"></i><span class="cut">${ic(catIcon(c))} ${esc(nm)}</span><b>${mv(o.v)}</b></button>${op ? `<div class="ins">${inside(id, o, nm, 6)}<button class="btn" onclick="openTx(null,null,'${id}')">${ic('plus')} Записать в «${esc(nm)}»</button></div>` : ''}</div>`; }).join('');
+  const pills = G.rows.map(([id, o], k) => { const c = catMap.get(id), nm = c?.name || 'Без категории', op = open.has(id); return `<div class="np ${k ? '' : 'f'} ${op ? 'op' : ''}"><button class="r" ${c ? `data-lp="${id}"` : ''} aria-expanded="${op}" onclick="tog('${id}')"><i style="width:${Math.max(desk ? 11 : 12, o.v / mx * 100).toFixed(1)}%;--a:${Math.max(.12, .36 - k * .022).toFixed(3)}"></i><span class="cut">${ic(catIcon(c))} ${esc(nm)}</span><b>${mv(o.v)}</b></button>${op ? `<div class="ins">${inside(id, o, nm, 6)}<button class="btn" onclick="openTx(null,null,'${id}')">${ic('plus')} Записать в «${esc(nm)}»</button></div>` : ''}</div>`; }).join('');
   return `<div class="hn">${sumHead(type, G.sum)}<div class="hng"><div><div class="sl">${climb(type, desk ? Math.max(420, W - 476) : W, desk ? 330 : 176)}</div><div class="deskb">${yearBars()}</div></div><div class="sl">${pills || '<p class="mut">За этот месяц записей ещё нет.</p>'}<button class="btn deskb" onclick="openTx(null,'${type}')">${ic('plus')} Записать ${type === 'e' ? 'расход' : 'доход'}</button></div></div>${otherCats(type, new Map(G.rows))}${T.stmt}${T.due}${T.debts}</div>${FAB}`;
 }
 // A category as a bright pass in a stack; the open one shows its year and its operations.
@@ -485,10 +502,10 @@ function homeStack() {
   const type = homeType(), G = repGroups(type, month), us = usual(type), y = month.slice(0, 4), grid = new Map(), T = homeTail(), cur = +month.slice(5) - 1;
   for (const t of S.tx) if (!t.x && flowOf(t) === type && t.d.startsWith(y)) { const id = groupOf(t); if (!grid.has(id)) grid.set(id, Array(12).fill(0)); grid.get(id)[+t.d.slice(5, 7) - 1] += sval(t); }
   const mini = id => { const g = grid.get(id) || Array(12).fill(0), mx = Math.max(1, ...g); return `<span class="mi">${g.map((v, k) => `<i class="${k === cur ? 'on' : ''}" title="${MONTHS[k]}: ${mv(v)}"><u style="height:${Math.max(4, v / mx * 100).toFixed(1)}%"></u>${MONTHS[k][0]}</i>`).join('')}</span>`; };
-  const pass = ([id, o]) => { const c = catMap.get(id), nm = c?.name || 'Без категории', u = us.of(id), k = timesOf(o.v, u); return `<button class="ps" style="--p:${passColor(c)}" onclick="go('home','${id}')"><span class="r"><span class="pn"><i>${ic(catIcon(c))}</i><b class="cut">${esc(nm)}</b></span>${k ? `<b class="pt deskb">${timesTag(k)}</b>` : ''}<b class="pa phb">${mv(o.v)}</b></span><span class="deskb"><span class="g fit">${mv(o.v)}</span><small>${u >= 1 ? 'обычно ' + mv(u) : '&nbsp;'}</small>${mini(id)}</span></button>`; };
+  const pass = ([id, o]) => { const c = catMap.get(id), nm = c?.name || 'Без категории', u = us.of(id), k = timesOf(o.v, u); return `<button class="ps" ${c ? `data-lp="${id}"` : ''} style="--p:${passColor(c)}" onclick="go('home','${id}')"><span class="r"><span class="pn"><i>${ic(catIcon(c))}</i><b class="cut">${esc(nm)}</b></span>${k ? `<b class="pt deskb">${timesTag(k)}</b>` : ''}<b class="pa phb">${mv(o.v)}</b></span><span class="deskb"><span class="g fit">${mv(o.v)}</span><small>${u >= 1 ? 'обычно ' + mv(u) : '&nbsp;'}</small>${mini(id)}</span></button>`; };
   if (sub && catMap.has(sub)) {
     const c = catMap.get(sub), o = (G.rows.find(([id]) => id === sub) || [])[1], v = o?.v || 0, u = us.of(sub), k = timesOf(v, u);
-    return `<div class="hs1"><div class="r mh"><button class="bk0" onclick="back('home')">${ic('chevron-left')} <b>Все категории</b></button>${monthNav()}</div><div class="po"><div class="ps opn sl" style="--p:${passColor(c)}"><span class="r"><span class="pn"><i>${ic(catIcon(c))}</i><b class="cut">${esc(c.name)}</b></span>${k ? `<b class="pt">${timesTag(k)}</b>` : ''}</span><span class="g fit xl">${mv(v)}</span><b class="po1">${u >= 1 ? 'обычно ' + mv(u) + ' в месяц' : 'в этом месяце'}</b>${mini(sub)}<div class="cutl"></div>${inside(sub, o, c.name, 8) || '<p>В этом месяце операций нет.</p>'}<button class="btn" onclick="openTx(null,null,'${sub}')">${ic('plus')} Добавить в «${esc(c.name)}»</button></div>
+    return `<div class="hs1"><div class="r mh"><button class="bk0" onclick="back('home')">${ic('chevron-left')} <b>Категории</b></button>${monthNav()}</div><div class="po"><div class="ps opn sl" style="--p:${passColor(c)}"><span class="r"><span class="pn"><i>${ic(catIcon(c))}</i><b class="cut">${esc(c.name)}</b></span>${k ? `<b class="pt">${timesTag(k)}</b>` : ''}</span><span class="g fit xl">${mv(v)}</span><b class="po1">${u >= 1 ? 'обычно ' + mv(u) + ' в месяц' : 'в этом месяце'}</b>${mini(sub)}<div class="cutl"></div>${inside(sub, o, c.name, 8) || '<p>В этом месяце операций нет.</p>'}<button class="btn" onclick="openTx(null,null,'${sub}')">${ic('plus')} Добавить в «${esc(c.name)}»</button></div>
     <div class="stk">${G.rows.filter(([id]) => id !== sub).map(pass).join('')}</div></div></div>`;
   }
   return `<div class="hs1">${sumHead(type, G.sum)}<div class="stk sl">${G.rows.map(pass).join('') || '<p class="mut">За этот месяц записей ещё нет.</p>'}</div>${otherCats(type, new Map(G.rows))}${T.stmt}${T.due}${T.debts}</div>${FAB}`;
@@ -539,14 +556,28 @@ function ring(list, sum, w) {
   return `<svg viewBox="0 0 42 42"><circle cx="21" cy="21" r="15.9" fill="none" style="stroke:var(--card)" stroke-width="${w}"/>${arcs.map(([col, v, n]) => { const p = v / sum * 100, g = arcs.length > 1 ? .9 : 0, s = `<circle cx="21" cy="21" r="15.9" fill="none" style="stroke:${col}" stroke-width="${w}" stroke-dasharray="${Math.max(.4, p - g).toFixed(2)} ${(100 - Math.max(.4, p - g)).toFixed(2)}" stroke-dashoffset="${(-off).toFixed(2)}"><title>${esc(n)}: ${mv(v)}</title></circle>`; off += p; return s; }).join('')}</svg>`;
 }
 function recRow(r, pay) { const a = accMap.get(r.acc), p = pay === true || pay === 1; return `<button class="tx" onclick="${p ? 'payRec' : 'editRec'}('${r.id}')">${catBox(catMap.get(r.cat))}<div class="n">${esc(r.name)}<small>${dl(r.next)} · ${esc(a?.name)}${r.active ? '' : ' · пауза'}</small>${p ? '<small>оплатили? нажмите, чтобы записать</small>' : ''}</div><div class="a">${money(r.amt, a?.cur)}</div></button>`; }
+// Operations under their dates.
+function dayRows(list) { let html = '', day = ''; for (const t of list) { if (t.d !== day) { day = t.d; html += `<div class="day">${dl(day)}</div>`; } html += txRow(t); } return html; }
+// Operations of one category in the month: opened by holding its circle, a swipe turns the months. The sum is the one under the circle.
+function vCatOps() {
+  const c = catMap.get(sub); if (!c || c.x) { view = 'home'; sub = ''; return vHome(); }
+  const ty = c.type === 'inc' ? 'i' : 'e', part = !!c.parent || !!shareOf(c), all = sortedTx().filter(t => t.cat && (part ? t.cat === c.id || topOf(catMap.get(t.cat))?.id === c.id : flowOf(t) === ty && groupOf(t) === c.id));
+  const l = all.filter(t => t.d.startsWith(month)), v = l.reduce((s, t) => s + (part ? val(t) : sval(t)), 0), u = part ? 0 : usual(ty).of(c.id), near = l.length ? null : all.find(t => t.d < month) || all.at(-1);
+  return `<div class="nrw"><div class="hero sm co"><div class="r hd">${bk('home')}<div class="ci cc fl" style="${catVars(c)}">${ic(catIcon(c))}</div><div class="tt"><span class="hl cut">${esc(c.name)}</span><span class="g fit">${mv(v)}</span></div></div>${monthNav()}</div>
+  <div class="sl"><small class="mut con">${nb([l.length ? l.length + ' ' + plural(l.length, 'операция', 'операции', 'операций') : 'В этом месяце операций нет', ...(u >= 1 ? ['обычно ' + mv(u) + ' в месяц'] : [])])}</small>
+  ${near ? `<button class="btn sec" onclick="month='${near.d.slice(0, 7)}';render();slideIn(${near.d < month ? -1 : 1})">${near.d < month ? 'Последняя' : 'Первая'} операция: ${dm(near.d)}</button>` : ''}
+  ${l.length ? `<div class="lines ${is('les') ? '' : 'pl'}">${dayRows(l)}</div>` : ''}</div>
+  <button class="btn deskb" onclick="openTx(null,null,'${c.id}')">${ic('plus')} Записать в «${esc(c.name)}»</button></div>
+  <button class="fab plus" onclick="openTx(null,null,'${c.id}')" aria-label="Записать в «${att(c.name)}»">${ic('plus')}</button>`;
+}
 function vOps() {
   const accs = shownAccs(), q = search.trim().toLowerCase();
   let list = sortedTx().filter(t => (!fil || fil.ids.has(t.id)) && (!fAcc || t.acc === fAcc || t.to === fAcc));
   if (q) list = list.filter(t => (t.note || '').toLowerCase().includes(q) || (t.who || '').toLowerCase().includes(q) || catName(t.cat).toLowerCase().includes(q)); else if (!fil) list = list.filter(t => t.d.startsWith(month));
   const one = fil && sub, srv = fil && !one && !q && !fAcc ? srvCard(list) : ''; if (one) list = list.filter(t => (srvOf(t.note) || OTHER) === one);
   const all = list.length, sum = list.reduce((s, t) => s + (flowOf(t) === 'e' ? sval(t) : 0), 0), inc = list.reduce((s, t) => s + (flowOf(t) === 'i' ? sval(t) : 0), 0); list = list.slice(0, 300);
-  let html = '', day = '';
-  for (const t of list) { if (t.d !== day) { day = t.d; html += `<div class="day">${dl(day)}</div>`; } html += txRow(t); }
+  let html = '';
+  html = dayRows(list);
   return `<div class="nrw"><div class="hero sm"><div class="r"><span class="h">Операции</span>${q || fil ? '' : monthNav()}</div><div class="r io"><span>Расходы <b>${mv(sum)}</b></span><span>Доходы <b>${mv(inc)}</b></span></div></div><div class="sb">${ic('search')}<input class="search" placeholder="Поиск по заметкам и категориям" value="${att(search)}" oninput="search=this.value;clearTimeout(window._s);window._s=setTimeout(()=>{render();const e=document.querySelector('.search');e.focus();e.setSelectionRange(e.value.length,e.value.length)},350)">${search ? `<button class="ib" onclick="search='';render()" aria-label="Очистить">${ic('x')}</button>` : ''}</div>
   <div class="chips" style="margin-bottom:12px"><button class="pill ${fAcc ? '' : 'on'}" onclick="fAcc='';render()">Все счета</button>${accs.map(a => `<button class="pill ${fAcc === a.id ? 'on' : ''}" onclick="fAcc='${a.id}';render()">${esc(a.name)}</button>`).join('')}</div>
   ${fil ? `<button class="pill on" style="margin-bottom:8px" onclick="${one ? "back('ops')" : 'fil=null;render()'}">${esc(fil.label)}${one ? ' · ' + one : ''} ${ic('x')}</button>` : ''}
@@ -1058,7 +1089,7 @@ document.addEventListener('click', e => {
 });
 
 /* ---------- start ---------- */
-const APPV = 23;
+const APPV = 24;
 let swReg = null, newVer = 0;
 // A new version is in place: reopen as soon as nothing is being typed or sent. (It used to wait for "the next start", which on a phone may not come for days.)
 function takeUpdate() { if (!newVer || syncing || $('#sheet').classList.contains('on')) return; clearInterval(newVer); newVer = 0; flush().then(() => location.reload()); }
