@@ -341,7 +341,7 @@ function classify(P) {
   };
   // Which subscription is this charge? The names must share a word; a charge the app already wrote nearby wins, then the closest amount.
   const STOPW = new Set(['subscription', 'plan', 'account', 'updated', 'price', 'second', 'приложение', 'аккаунт', 'подписка', 'для', 'год', 'the', 'app', 'com']);
-  const recs = live(S.rec).filter(r => r.active && accMap.has(r.acc) && r.amt > 0).map(r => ({ r, w: r.name.toLowerCase().split(/[^a-zа-яё0-9]+/i).filter(w => w.length >= 3 && !/^\d+$/.test(w) && !STOPW.has(w)) }));
+  const recs = live(S.rec).filter(r => r.active && !r.man && accMap.has(r.acc) && r.amt > 0).map(r => ({ r, w: r.name.toLowerCase().split(/[^a-zа-яё0-9]+/i).filter(w => w.length >= 3 && !/^\d+$/.test(w) && !STOPW.has(w)) }));
   const nearest = (n, f) => pool.filter(p => !p.used && f(p)).sort((a, b) => Math.abs(a.n - n) - Math.abs(b.n - n))[0];
   const span = r => r.every === 'week' ? 2 : 6;
   const subMatch = (it, n) => {
@@ -371,7 +371,8 @@ function classify(P) {
     const like = hit || sm || it.nodup ? null : find(p => (p.c === P.cur && p.t.orig && near(p.t.amt, it.amt, 0.04)) || (p.c !== P.cur && Math.abs(p.n - n) <= 1 && near(conv(p.t.amt, p.c, P.cur), it.amt, 0.015)));
     const split = !hit && !it.nodup && it.dir === 'out' && /upwork/i.test(it.merchant) ? [...new Set(pool.filter(p => !p.used && p.t.src === 'Upwork' && p.c === P.cur && Math.abs(p.n - n) <= 4).map(p => p.n))].map(k => pool.filter(p => !p.used && p.t.src === 'Upwork' && p.c === P.cur && p.n === k)).find(a => a.length > 1 && eq(a.reduce((s, p) => s + p.t.amt, 0), it.amt)) : null;
     if (split) { for (const p of split) p.used = true; Object.assign(it, { auto: true, own: false, q: false, on: false, cat: split[0].t.cat, guess: split[0].t.cat }); continue; }
-    const m = hit || like;
+    const late = hit || sm || like || it.nodup || it.dir !== 'out' || conv(it.amt, P.cur, 'USD') < 50 ? null : (g => okCat(g) ? nearest(n, p => p.t.t === 'e' && p.t.cat === g && Math.abs(p.n - n) <= 6 && (p.c === P.cur ? eq(p.t.amt, it.amt) : near(conv(p.t.amt, p.c, P.cur), it.amt, .015))) : null)(guess(it));
+    const m = hit || like || late;
     if (m) { m.used = true; if (hit && m.t.rid) { it.auto = true; it.sid = m.t.rid; } else if (hit && m.c === P.cur && Math.abs(m.n - n) <= 1 && it.amt >= 1000) it.auto = true; else { it.dup = true; it.dupOf = [catName(m.t.cat), m.t.note, money(m.t.amt, m.c), dm(m.t.d)].filter(Boolean).join(', '); } }
     const g = guess(it); if (g === 'own') it.own = true; else if (it.own && live(S.rules || []).some(r => r.lo != null && r.cat === g && inBand(r, it))) it.own = false;
     it.cat = g && g !== 'own' ? g : ''; it.guess = it.cat; if (it.dup && hit && it.cat && m.t.cat && topOf(m.t.cat) === topOf(it.cat)) { it.dup = false; it.auto = true; }
