@@ -198,12 +198,31 @@ function fitNames() {
   for (const e of document.querySelectorAll('#main .fit')) { e.style.fontSize = ''; const w = e.clientWidth; if (w && e.scrollWidth > w + 1) e.style.fontSize = Math.floor(parseFloat(getComputedStyle(e).fontSize) * w / e.scrollWidth * .985 * 10) / 10 + 'px'; }
 }
 document.fonts?.addEventListener('loadingdone', fitNames);
+/* ---------- which service a software payment is for ---------- */
+// The bank writes "GOOGLE *GOOGLE*ONE 04M 855-836- 3987"; on the screen it is "Google AI". The first match wins, so the shops that only pass the money on come last.
+const SRV = [[/anthropic|claude/i, 'Claude'], [/open ?ai|chat ?gpt/i, 'ChatGPT'], [/google\W*(google\W*)?(one\b|ai\b|veo|gemini)|gemini|antigravity/i, 'Google AI'], [/eleven ?labs/i, 'ElevenLabs'], [/higgsfield/i, 'Higgsfield'], [/midjourney/i, 'Midjourney'], [/\bsuno\b/i, 'Suno'], [/topaz/i, 'Topaz'], [/runway/i, 'Runway'], [/\bkling\b/i, 'Kling'], [/leonardo/i, 'Leonardo'], [/mureka/i, 'Mureka'],
+  [/adobe/i, 'Adobe'], [/artlist/i, 'Artlist'], [/epidemic/i, 'Epidemic Sound'], [/vidiq/i, 'VidIQ'], [/trello/i, 'Trello'], [/envato/i, 'Envato'], [/canva\b/i, 'Canva'], [/capcut/i, 'CapCut'], [/descri?pt/i, 'Descript'], [/google workspace/i, 'Google Workspace'], [/cloudflare/i, 'Cloudflare'], [/godaddy|\bdomain|домен/i, 'Домены и сайт'], [/wi?folio/i, 'Wfolio'], [/im ?stocker|i am stocker/i, 'ImStocker'], [/microstock/i, 'Microstockr'], [/xpiks/i, 'Xpiks'],
+  [/spotify/i, 'Spotify'], [/netflix/i, 'Netflix'], [/(yandex|яндекс)\W*(plus|плюс)/i, 'Яндекс Плюс'], [/telegram/i, 'Telegram'], [/google\W*curr/i, 'Конвертер валют'], [/google/i, 'Google']];
+const srvOf = s => (SRV.find(([re]) => re.test(s || '')) || [])[1] || '', OTHER = 'Другое';
+const isSoft = c => c?.type === 'exp' && /программ|software/i.test(c.name), srvT = t => t.t === 'e' && isSoft(catMap.get(t.cat)) ? srvOf(t.note) : '';
+const rawNote = t => !!t.src && (/\*/.test(t.note || '') || !/[a-zа-яё]/.test(t.note || '')); // the bank's own text, not the owner's words
+const opName = t => { const s = srvT(t); return s && rawNote(t) ? s : t.note; };
+// What the shown payments went to, biggest first. Only for lists that are mostly software.
+function srvGroups(list) {
+  const G = new Map(); let soft = 0, sum = 0;
+  for (const t of list) { if (t.t !== 'e') return null; if (isSoft(catMap.get(t.cat))) soft++; const k = srvOf(t.note) || OTHER, g = G.get(k) || G.set(k, { v: 0, n: 0, last: '' }).get(k), v = val(t); g.v += v; g.n++; sum += v; if (t.d > g.last) g.last = t.d; }
+  return soft * 2 >= list.length && G.size > 1 ? { sum, rows: [...G].sort((a, b) => (a[0] === OTHER) - (b[0] === OTHER) || b[1].v - a[1].v) } : null;
+}
+function srvCard(list) {
+  const g = srvGroups(list); if (!g) return '';
+  return `<div class="card srv" style="padding:4px 18px;margin:8px 0 12px"><div class="r" style="margin:10px 0 2px"><b>По сервисам</b><b>${mv(g.sum)}</b></div>${g.rows.map(([k, o]) => { const p = g.sum ? o.v / g.sum * 100 : 0; return `<button class="tx" onclick="go('ops','${k}',true)">${box(k === OTHER ? 'dots' : 'apps')}<div class="n">${k}<small>${o.n} ${plural(o.n, 'оплата', 'оплаты', 'оплат')} · последняя ${dm(o.last).replace(/^(\d+ \D{3}).*/, '$1')}</small><div class="bar" style="--w:${p.toFixed(1)}%;--v:${p.toFixed(1)}%;${catVars(catMap.get(list[0].cat))}"><i></i></div></div><div class="a">${mv(o.v)}<small>${p < 1 ? '&lt;1' : Math.round(p)}%</small></div></button>`; }).join('')}</div>`;
+}
 function txRow(t) {
   const a = accMap.get(t.acc), c = catMap.get(t.cat);
   if (DEBT[t.t]) return `<button class="tx" onclick="editDebt('${t.id}')">${box('heart-handshake')}<div class="n">${DEBT[t.t][0]}: ${esc(t.who)}<small>${esc([t.note, a?.name].filter(Boolean).join(' · '))}</small></div><div class="a ${DEBT[t.t][1] > 0 ? 'pos' : ''}">${DEBT[t.t][1] > 0 ? '+' : '−'}${money(t.amt, a?.cur)}</div></button>`;
   if (t.t === 'x') { const b = accMap.get(t.to); return `<button class="tx" onclick="openTx('${t.id}')">${box('arrows-exchange')}<div class="n">${esc(a?.name)} → ${esc(b?.name)}<small>${esc(t.note || 'Обмен')}</small></div><div class="a">${money(t.amt, a?.cur)}<small>${money(t.toAmt, b?.cur)}</small></div></button>`; }
-  const subl = [t.orig ? num(t.orig.a, t.orig.c) + ' ' + sym(t.orig.c) : '', t.note, a?.name, t.rid || t.sid ? 'подписка' : ''].filter(Boolean).join(' · ');
-  return `<button class="tx" onclick="openTx('${t.id}')">${catBox(c)}<div class="n">${esc(catName(t.cat))}<small>${esc(subl)}</small></div><div class="a ${t.t === 'i' ? 'pos' : ''}">${t.t === 'i' ? '+' : '−'}${money(t.amt, a?.cur)}</div></button>`;
+  const sv = srvT(t), subl = [sv && !(view === 'ops' && fil) ? c.name : '', t.orig ? num(t.orig.a, t.orig.c) + ' ' + sym(t.orig.c) : '', sv && (rawNote(t) || t.note.toLowerCase() === sv.toLowerCase()) ? '' : t.note, a?.name, t.rid || t.sid ? 'подписка' : ''].filter(Boolean).join(' · ');
+  return `<button class="tx" onclick="openTx('${t.id}')">${catBox(c)}<div class="n">${esc(sv || catName(t.cat))}<small>${esc(subl)}</small></div><div class="a ${t.t === 'i' ? 'pos' : ''}">${t.t === 'i' ? '+' : '−'}${money(t.amt, a?.cur)}</div></button>`;
 }
 let teamYear = true;
 const yearMode = () => (repYear && view === 'rep') || (teamYear && view === 'team');
@@ -425,7 +444,7 @@ function otherCats(type, tot) {
 // What is inside a category: its biggest operations, everything, and a button to add one more.
 function inside(id, o, name, n) {
   const T = o ? o.ids.map(i => S.tx.find(t => t.id === i)).sort((a, b) => val(b) - val(a)) : [], rest = T.slice(n), li = LISTS.push([name + ' · ' + whenOf(month), o ? o.ids : []]) - 1;
-  return `${T.slice(0, n).map(t => { const c = catMap.get(t.cat), sub1 = c && c.id !== id ? c.name : ''; return `<button class="r it" onclick="openTx('${t.id}')"><span class="cut"><b>${esc(t.note || sub1 || name)}</b><small>${[dl(t.d), t.note && sub1].filter(Boolean).map(esc).join(' · ')}</small></span><b>${mv(val(t))}</b></button>`; }).join('')}${rest.length ? `<button class="r it" onclick="showList(${li})"><b>Ещё ${rest.length} ${plural(rest.length, 'операция', 'операции', 'операций')}</b><b>${mv(rest.reduce((s, t) => s + val(t), 0))}</b></button>` : ''}`;
+  return `${T.slice(0, n).map(t => { const c = catMap.get(t.cat), sub1 = c && c.id !== id ? c.name : ''; return `<button class="r it" onclick="openTx('${t.id}')"><span class="cut"><b>${esc(opName(t) || sub1 || name)}</b><small>${[dl(t.d), t.note && sub1].filter(Boolean).map(esc).join(' · ')}</small></span><b>${mv(val(t))}</b></button>`; }).join('')}${rest.length ? `<button class="r it" onclick="showList(${li})"><b>Ещё ${rest.length} ${plural(rest.length, 'операция', 'операции', 'операций')}</b><b>${mv(rest.reduce((s, t) => s + val(t), 0))}</b></button>` : ''}`;
 }
 function homeNeon() {
   const type = homeType(), G = repGroups(type, month), W = pageW(), desk = innerWidth >= 900, T = homeTail(), mx = G.rows[0]?.[1].v || 1;
@@ -494,13 +513,14 @@ function vOps() {
   const accs = shownAccs(), q = search.trim().toLowerCase();
   let list = sortedTx().filter(t => (!fil || fil.ids.has(t.id)) && (!fAcc || t.acc === fAcc || t.to === fAcc));
   if (q) list = list.filter(t => (t.note || '').toLowerCase().includes(q) || (t.who || '').toLowerCase().includes(q) || catName(t.cat).toLowerCase().includes(q)); else if (!fil) list = list.filter(t => t.d.startsWith(month));
+  const one = fil && sub, srv = fil && !one && !q && !fAcc ? srvCard(list) : ''; if (one) list = list.filter(t => (srvOf(t.note) || OTHER) === one);
   const all = list.length, sum = list.reduce((s, t) => s + (t.t === 'e' ? val(t) : 0), 0), inc = list.reduce((s, t) => s + (t.t === 'i' ? val(t) : 0), 0); list = list.slice(0, 300);
   let html = '', day = '';
   for (const t of list) { if (t.d !== day) { day = t.d; html += `<div class="day">${dl(day)}</div>`; } html += txRow(t); }
   return `<div class="nrw"><div class="hero sm"><div class="r"><span class="h">Операции</span>${q || fil ? '' : monthNav()}</div><div class="r io"><span>Расходы <b>${mv(sum)}</b></span><span>Доходы <b>${mv(inc)}</b></span></div></div><div class="sb">${ic('search')}<input class="search" placeholder="Поиск по заметкам и категориям" value="${att(search)}" oninput="search=this.value;clearTimeout(window._s);window._s=setTimeout(()=>{render();const e=document.querySelector('.search');e.focus();e.setSelectionRange(e.value.length,e.value.length)},350)">${search ? `<button class="ib" onclick="search='';render()" aria-label="Очистить">${ic('x')}</button>` : ''}</div>
   <div class="chips" style="margin-bottom:12px"><button class="pill ${fAcc ? '' : 'on'}" onclick="fAcc='';render()">Все счета</button>${accs.map(a => `<button class="pill ${fAcc === a.id ? 'on' : ''}" onclick="fAcc='${a.id}';render()">${esc(a.name)}</button>`).join('')}</div>
-  ${fil ? `<button class="pill on" style="margin-bottom:8px" onclick="fil=null;render()">${esc(fil.label)} ${ic('x')}</button>` : ''}
-  ${q || fil ? `<small class="mut" style="display:block">Найдено: ${all}${all > 300 ? ' · показаны последние 300' : ''}</small>` : ''}<div class="lines ${is('les') ? '' : 'pl'} sl">${html || '<p class="mut" style="margin-top:20px">Операций нет.</p>'}</div></div>
+  ${fil ? `<button class="pill on" style="margin-bottom:8px" onclick="${one ? "back('ops')" : 'fil=null;render()'}">${esc(fil.label)}${one ? ' · ' + one : ''} ${ic('x')}</button>` : ''}
+  ${q || fil ? `<small class="mut" style="display:block">Найдено: ${all}${all > 300 ? ' · показаны последние 300' : ''}</small>` : ''}${srv}<div class="lines ${is('les') ? '' : 'pl'} sl">${html || '<p class="mut" style="margin-top:20px">Операций нет.</p>'}</div></div>
   <button class="fab plus" onclick="openTx()" aria-label="Добавить">${ic('plus')}</button>`;
 }
 // «Обзор»: spending, income and savings are always on the screen together; a tap on a figure opens its details.
@@ -514,13 +534,18 @@ function repGroups(type, pre) {
   }
   return { rows: [...tot].sort((a, b) => b[1].v - a[1].v), sum };
 }
+const perMonth = r => r.amt * (r.every === 'week' ? 52 / 12 : r.every === 'year' ? 1 / 12 : r.every === 'half' ? 1 / 6 : 1);
+function subGroups(list) {
+  const G = new Map(), M = MAINC(); for (const r of list) { const k = r.active ? r.cat : ''; if (!G.has(k)) G.set(k, { v: 0, l: [] }); const g = G.get(k); g.l.push(r); g.v += conv(perMonth(r), accMap.get(r.acc)?.cur || BASE, M); }
+  return [...G].sort((a, b) => !a[0] - !b[0] || b[1].v - a[1].v).map(([k, g]) => `<div class="day r"><span>${k ? esc(catMap.get(k)?.name || 'Без категории') : 'На паузе'}</span>${k ? `<span>${mv(g.v)} в месяц</span>` : ''}</div><div class="card" style="padding:4px 18px">${g.l.map(recRow).join('')}</div>`).join('') || '<div class="card" style="padding:4px 18px"><p class="mut">Подписок нет.</p></div>';
+}
 function vSubs() {
   const list = live(S.rec).sort((a, b) => (b.active - a.active) || (a.next < b.next ? -1 : 1)), per = {}, M = MAINC();
-  for (const r of list) if (r.active) { const c = accMap.get(r.acc)?.cur || '?', f = r.every === 'week' ? 52 / 12 : r.every === 'year' ? 1 / 12 : r.every === 'half' ? 1 / 6 : 1; per[c] = (per[c] || 0) + r.amt * f; }
+  for (const r of list) if (r.active) { const c = accMap.get(r.acc)?.cur || '?'; per[c] = (per[c] || 0) + perMonth(r); }
   const e = Object.entries(per), tot = e.reduce((s, [c, v]) => s + conv(v, c, M), 0), n = list.filter(r => r.active).length;
   return `<div class="nrw"><div class="hero"><div class="r">${innerWidth < 900 ? bk('more') : ''}<span class="h">Подписки</span><button class="pill" onclick="editRec()">${ic('plus')} Новая</button></div>
   <div class="hl" style="margin-top:10px">В месяц</div><div class="g fit xl">${mv(tot)}</div><div class="hs">${n} ${plural(n, 'активная', 'активные', 'активных')}${e.length > 1 ? ' · ' + e.map(([c, v]) => money(r2(v), c)).join(' + ') : ''}</div></div>
-  <div class="card" style="padding:4px 18px">${list.map(recRow).join('') || '<p class="mut">Подписок нет.</p>'}</div></div>`;
+  ${subGroups(list)}</div>`;
 }
 /* ---------- deposits ---------- */
 // Interest: every day's balance × percent / 365, added to the deposit on the last day of the month and on the closing day.
@@ -946,7 +971,7 @@ document.addEventListener('click', e => {
 });
 
 /* ---------- start ---------- */
-const APPV = 18;
+const APPV = 19;
 let swReg = null, newVer = 0;
 // A new version is in place: reopen as soon as nothing is being typed or sent. (It used to wait for "the next start", which on a phone may not come for days.)
 function takeUpdate() { if (!newVer || syncing || $('#sheet').classList.contains('on')) return; clearInterval(newVer); newVer = 0; flush().then(() => location.reload()); }

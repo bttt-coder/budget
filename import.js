@@ -347,7 +347,7 @@ function classify(P) {
   const subMatch = (it, n) => {
     const text = (it.merchant + ' ' + it.desc).toLowerCase(), c = [];
     for (const { r, w } of recs) {
-      const hits = w.filter(x => text.includes(x)), sc = hits.length; if (!sc || sc === 1 && hits[0] === 'google' && w.length > 1 || /year|half/.test(r.every) && Math.abs(dayN(r.next) - n) > 40) continue;
+      const rs = srvOf(r.name), ts = srvOf(text), hits = w.filter(x => text.includes(x)), sc = hits.length + (rs && rs === ts ? 2 : 0); if (!sc || rs && ts && rs !== ts || sc === 1 && hits[0] === 'google' && w.length > 1 || /year|half/.test(r.every) && Math.abs(dayN(r.next) - n) > 40) continue;
       const rc = accMap.get(r.acc).cur, exact = (it.orig && it.orig.c === rc) || P.cur === rc, neu = it.orig && it.orig.c === rc ? it.orig.a : r2(conv(it.amt, P.cur, rc));
       const old = nearest(n, p => p.t.t === 'e' && Math.abs(p.n - n) <= span(r) && (p.t.rid === r.id || (p.t.note || '').trim().toLowerCase() === r.name.toLowerCase()));
       if (!old && neu < r.amt * .4) continue;
