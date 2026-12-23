@@ -181,7 +181,7 @@ function drawNav() {
   const items = [['accs', 'wallet', 'Счета'], ['home', 'chart-donut', 'Категории'], ['ops', 'receipt', 'Операции'], ['debts', 'heart-handshake', 'Долги'], ['rep', 'chart-bar', 'Обзор'], ['team', 'users-group', 'Команда', 1], ['subs', 'repeat', 'Подписки', 1], ['more', 'dots', 'Ещё', 1]];
   const phone = innerWidth < 900, cur = { cats: 'more', cat: 'more', curs: 'more', sec: 'more', sync: 'more', look: phone ? 'more' : 'look', imp: 'home', real: 'accs', team: phone ? 'rep' : 'team' }[view] || view;
   $('#nav').innerHTML = '<div class="brand"><i>' + TM + '</i>T-Money</div><div class="tabs">' + items.map(([v, i, n, desk]) =>
-    `<button class="${desk ? 'desk ' : ''}${cur === v ? 'on' : ''}" onclick="go('${v}')"><b>${ic(i)}</b>${n}</button>`).join('') + '</div><button class="lkb desk '+(cur==='look'?'on':'')+'" onclick="go(\'look\')" title="Оформление" aria-label="Оформление"><b>' + ic('palette') + '</b><span>Оформление</span></button><button class="fabb desk" onclick="openTx()">' + ic('plus') + 'Добавить</button>';
+    `<button class="${desk ? 'desk ' : ''}${cur === v ? 'on' : ''}" onclick="go('${v}')"><b>${ic(i)}</b>${n}</button>`).join('') + '</div><button class="lkb desk '+(cur==='look'?'on':'')+'" onclick="go(\'look\')" title="Дизайн" aria-label="Дизайн"><b>' + ic('palette') + '</b><span>Дизайн</span></button><button class="fabb desk" onclick="openTx()">' + ic('plus') + 'Добавить</button>';
 }
 function render() {
   reindex(); drawNav(); LISTS = [];
@@ -245,7 +245,7 @@ function tint() { const h = innerWidth < 900 && !$('#sheet').classList.contains(
 function vLook() {
   const st = styleNow(), th = L.theme === 'light' || L.theme === 'dark' ? L.theme : 'auto', n = '282 353 $';
   const art = { les: `<i class="q1"><b>${n}</b></i><i class="q2"></i><i class="q2 s"></i>`, neon: `<b>${n}</b><i class="q3"></i><i class="q3 m"></i><i class="q3 s"></i>`, stopka: `<b>${n}</b>${['#ff8ed0', '#ff7b45', '#ffd447', '#4fdcae'].map(c => `<i class="q4" style="background:${c}"></i>`).join('')}`, karty: `<b>${n}</b>${['#2f5bea', '#d62b3b', '#dfb457', '#0f7a57'].map(c => `<i class="q4" style="background:${c}"></i>`).join('')}` };
-  return `<div class="nrw"><div class="r">${bk('more')}<b>Оформление</b><span class="ib"></span></div>
+  return `<div class="nrw"><div class="r">${bk('more')}<b>Дизайн</b><span class="ib"></span></div>
   <div class="lks">${Object.entries(STYLES).map(([k, [nm, ds]]) => `<button class="lk ${st === k ? 'on' : ''}" aria-pressed="${st === k}" onclick="setLook('style','${k}')"><span class="lp" data-style="${k}" data-theme="${themeOf(k)}">${art[k]}</span><b>${nm}</b><small class="mut">${ds}</small></button>`).join('')}</div>
   <div class="day">Светлая или тёмная</div>
   <div class="seg wide">${[['auto', 'Как в телефоне'], ['light', 'Светлая'], ['dark', 'Тёмная']].map(([k, nm]) => `<button class="${th === k ? 'on' : ''}" aria-pressed="${th === k}" onclick="setLook('theme','${k}')">${WIN && k === 'auto' ? 'Как в Windows' : nm}</button>`).join('')}</div>
@@ -271,7 +271,7 @@ const monthName = m => MONTHS[+m.slice(5, 7) - 1], whenOf = pre => pre.length ==
 const totalAll = () => { const bal = balances(), M = MAINC(); return live(S.accounts).reduce((s, a) => s + conv(bal.get(a.id) || 0, a.cur, M), 0); };
 // Width of the page content, for the charts that are drawn to size.
 const pageW = () => innerWidth < 900 ? Math.min(innerWidth, 560) - 36 : is('stopka') || is('karty') ? Math.min(1320, innerWidth - 280) : Math.min(1368, innerWidth - 72);
-function headIcons() { const s = syncState(); return `<span class="hi"><button class="ib cl ${s[2]}" onclick="tapCloud()" aria-label="${s[3]}" title="${s[3]}">${ic(s[0])}${s[2] === 'pos' ? '' : `<small>${s[1]}</small>`}</button><button class="ib phb" onclick="go('look')" aria-label="Оформление">${ic('palette')}</button><button class="ib phb" onclick="go('more')" aria-label="Настройки">${ic('user-circle')}</button></span>`; }
+function headIcons() { const s = syncState(); return `<span class="hi"><button class="ib cl ${s[2]}" onclick="tapCloud()" aria-label="${s[3]}" title="${s[3]}">${ic(s[0])}${s[2] === 'pos' ? '' : `<small>${s[1]}</small>`}</button><button class="ib phb" onclick="go('look')" aria-label="Дизайн">${ic('palette')}</button><button class="ib phb" onclick="go('more')" aria-label="Настройки">${ic('user-circle')}</button></span>`; }
 const acts = () => `<div class="acts"><button class="a1" onclick="openTx(null,'e')">Расход</button><button onclick="openTx(null,'i')">Доход</button><button onclick="openTx(null,'x')">Обмен</button></div>`;
 function monthLine() { const o = savedIn(month), m = 'в ' + MONTHS_IN[+month.slice(5) - 1]; return !o.i && !o.e ? m + ' записей ещё нет' : o.s >= 0 ? `${m} отложили ${mv(o.s)}` : `${m} потратили ${mv(o.e)}`; }
 // What is usual for a category (and for all together): the average of the six months before the chosen one.
@@ -595,6 +595,7 @@ const LAT = { а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'e', ж:
 const lat = s => s.toLowerCase().replace(/[а-яё]/g, c => LAT[c]); // the same name in Cyrillic and Latin letters is one person
 function addPerson() { const v = (prompt('Имя человека, как вы пишете его в заметках') || '').trim(); if (!v) return; setS('people', [...new Set([...(S.settings.people || []), v])]); render(); }
 function teamCats() { const tops = live(S.cats).filter(c => c.type === 'exp' && (!c.parent || !catMap.has(c.parent))).sort(byOrder); return { tops, ids: S.settings.team || tops.filter(c => /stock photo|video editing|^(стоки|youtube)$/i.test(c.name)).map(c => c.id) }; }
+function keepTeam() { if (S.settings.team || !S.accounts.length) return; const { ids } = teamCats(); if (ids.length) setS('team', ids); }
 function teamToggle(id) { const { ids } = teamCats(); setS('team', ids.includes(id) ? ids.filter(x => x !== id) : [...ids, id]); render(); }
 function vTeam() {
   const pre = teamYear ? month.slice(0, 4) : month, { tops, ids } = teamCats(), G = new Map(), when = teamYear ? pre : MONTHS[+month.slice(5) - 1] + ' ' + month.slice(0, 4); let sum = 0;
@@ -624,9 +625,9 @@ function setRow(icn, n, s, fn, right) { return `<button class="set" onclick="${f
 function vMore() {
   const on = '<span class="pos">вкл</span>', rates = S.ratesAt ? 'обновлены ' + when(S.ratesAt) : 'курсы примерные — нет связи', sec = (h, rows) => `<div class="day">${h}</div><div class="card" style="padding:2px 18px;margin-bottom:6px">${rows.join('')}</div>`;
   return `<div class="r">${innerWidth < 900 ? bk('home') : ''}<span class="h">Ещё</span><span class="ib"></span></div><div class="cols" style="margin-top:6px"><div>
-  ${sec('Разделы', [setRow('users-group', 'Команда и выплаты', 'кому и сколько заплачено', "go('team')"), setRow('repeat', 'Подписки', live(S.rec).filter(r => r.active).length + ' активных', "go('subs')"), setRow('category', 'Категории', 'названия, значки, цвета, подкатегории', "go('cats')")])}
+  ${sec('Разделы', [setRow('palette', 'Дизайн', STYLES[styleNow()][0] + ', ' + (themeOf(styleNow()) === 'dark' ? 'тёмная' : 'светлая') + ' версия', "go('look')"), setRow('users-group', 'Команда и выплаты', 'кому и сколько заплачено', "go('team')"), setRow('repeat', 'Подписки', live(S.rec).filter(r => r.active).length + ' активных', "go('subs')"), setRow('category', 'Категории', 'названия, значки, цвета, подкатегории', "go('cats')")])}
   ${sec('Данные', [setRow(syncState()[0], 'Google Drive', syncState()[3], "go('sync')"), setRow('building-bank', 'Выписка банка', IMPS.length ? 'есть неразобранная' : 'MBank, Demir, KICB, Payoneer, Wise', IMPS.length ? "go('imp')" : 'pickStmt()'), setRow('device-floppy', 'Сохранить резервную копию', 'файл со всеми данными', 'exportFile()'), setRow('file-import', 'Загрузить файл с данными', '1Money или резервная копия', 'pickFile()')])}</div><div>
-  ${sec('Настройки', [setRow('palette', 'Оформление', STYLES[styleNow()][0] + ', ' + (themeOf(styleNow()) === 'dark' ? 'тёмная' : 'светлая') + ' версия', "go('look')"), setRow('coins', 'Главная валюта', 'в ней показаны все итоги', 'cycleMain()', '<b class="fgc">' + MAINC() + '</b>'), setRow('cash', 'Валюты и курсы', rates, "go('curs')"), setRow('id', 'Мои имена в выписках', (S.settings.own || []).length ? 'переводы от этих имён — это я себе' : 'не заданы', 'editOwn()'), setRow('coins', 'Мелкие переводы', S.settings.small ? 'до ' + money(S.settings.small.max, BASE) + ' записываются без вопроса' : 'спрашивать о каждом', 'editSmall()'), setRow('bell', 'Напоминать о подписках', 'за день, когда открываете приложение', 'toggleRemind()', L.remind ? on : 'выкл'), setRow('lock', 'Защита', L.pin ? 'код включён' : 'выключена', "go('sec')")])}</div></div>`;
+  ${sec('Настройки', [setRow('coins', 'Главная валюта', 'в ней показаны все итоги', 'cycleMain()', '<b class="fgc">' + MAINC() + '</b>'), setRow('cash', 'Валюты и курсы', rates, "go('curs')"), setRow('id', 'Мои имена в выписках', (S.settings.own || []).length ? 'переводы от этих имён — это я себе' : 'не заданы', 'editOwn()'), setRow('coins', 'Мелкие переводы', S.settings.small ? 'до ' + money(S.settings.small.max, BASE) + ' записываются без вопроса' : 'спрашивать о каждом', 'editSmall()'), setRow('bell', 'Напоминать о подписках', 'за день, когда открываете приложение', 'toggleRemind()', L.remind ? on : 'выкл'), setRow('lock', 'Защита', L.pin ? 'код включён' : 'выключена', "go('sec')"), setRow('refresh', 'Версия ' + APPV, 'нажмите, чтобы проверить обновление', 'checkUpdate()')])}</div></div>`;
 }
 function vCats() {
   const type = sub || 'exp';
@@ -945,13 +946,21 @@ document.addEventListener('click', e => {
 });
 
 /* ---------- start ---------- */
-let swReg = null;
+const APPV = 18;
+let swReg = null, newVer = 0;
+// A new version is in place: reopen as soon as nothing is being typed or sent. (It used to wait for "the next start", which on a phone may not come for days.)
+function takeUpdate() { if (!newVer || syncing || $('#sheet').classList.contains('on')) return; clearInterval(newVer); newVer = 0; flush().then(() => location.reload()); }
+async function checkUpdate() {
+  if (!swReg) return toast('Проверить сейчас нельзя, откройте приложение заново'); toast('Проверяю обновление…');
+  try { await swReg.update(); } catch (e) { return toast('Нет связи, попробуйте позже'); }
+  toast(swReg.installing || swReg.waiting || newVer ? 'Есть новая версия, ставлю…' : 'У вас последняя версия: ' + APPV);
+}
 (async function start() {
   try { Object.assign(L, JSON.parse(localStorage.getItem('budget.local') || '{}')); } catch (e) { }
   applyLook();
   try { const d = await dbGet('state'); if (d) S = Object.assign(S, d); } catch (e) { toast('Хранилище недоступно: ' + e.message); }
   if (L.tok && L.tok.e > Date.now() + 60000) { gTok = L.tok.t; gExp = L.tok.e; }
-  reindex(); lock(); runRec(); await loadImp(); render(); remind();
+  reindex(); lock(); runRec(); await loadImp(); keepTeam(); render(); remind();
   $('#stmt').onchange = e => { const f = e.target.files[0]; if (f) onStmtFile(f); };
   if (Date.now() - (S.ratesAt || 0) > 6 * 3600e3) fetchRates();
   if (tokOk()) syncNow(false); else if (L.lastSync && !L.noAuto) loadGis().catch(() => { });
@@ -959,7 +968,8 @@ let swReg = null;
   addEventListener('resize', () => { clearTimeout(window._r); window._r = setTimeout(() => $('#sheet').classList.contains('on') ? drawNav() : soft(), 200); });
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
     const had = !!navigator.serviceWorker.controller;
-    navigator.serviceWorker.addEventListener('controllerchange', () => { if (!had) return; if ($('#sheet').classList.contains('on') || syncing) return toast('Обновление готово, откроется при следующем запуске'); flush().then(() => location.reload()); });
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (!had) return; clearInterval(newVer); newVer = setInterval(takeUpdate, 1000); takeUpdate(); });
+    navigator.serviceWorker.addEventListener('message', e => { if (e.data === 'new') e.source?.postMessage('self'); }); // this page takes the new version by itself
     navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => swReg = r).catch(() => { });
   }
 })();
