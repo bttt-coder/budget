@@ -110,7 +110,7 @@ select option{background:var(--bg);color:var(--fg)}
 @media(max-width:899px){.cut6 .rp:nth-child(n+7){display:none}}
 /* ---------- charts ---------- */
 .yb{margin:18px 0 12px}.lg{font-size:12.5px;color:var(--mut);white-space:nowrap}.lg i{display:inline-block;width:10px;height:10px;border-radius:3px;margin:0 6px 0 12px}.lg .in,.ybs .in{background:var(--inc)}.lg .ex,.ybs .ex{background:var(--exp)}
-.ybs{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));margin-top:10px}.ybs button span{display:flex;align-items:flex-end;justify-content:center;gap:2px;height:112px}.ybs i{width:34%;max-width:22px;border-radius:5px}.ybs small{display:block;text-align:center;font-size:11px;color:var(--mut);margin-top:5px}.ybs .on small{color:var(--fg);font-weight:700}.ybs button:hover i{opacity:.8}
+.ybs{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));margin-top:10px}.ybs button span{display:flex;align-items:flex-end;justify-content:center;gap:2px;height:112px}.ybs i{width:34%;max-width:22px;border-radius:5px}.ybs small{display:block;text-align:center;font-size:11px;color:var(--mut);margin-top:5px}.ybs .on small{color:var(--fg);font-weight:700}@media(hover:hover){.ybs button:hover i{opacity:.8}}
 .ch{display:block;width:100%;height:auto;overflow:visible}.ch text{font-size:12px;fill:var(--mut);font-family:var(--fn)}.ch .gl{stroke:var(--line)}.ch .us{stroke:var(--fg);stroke-width:1.5;stroke-dasharray:5 6;opacity:.7}.ch .ut{fill:var(--fg)}.ch .ln{fill:none;stroke:var(--bar);stroke-width:4;stroke-linejoin:round;stroke-linecap:round}.ch .dt{fill:var(--bar)}.ch .ln.ps{stroke:var(--pos)}.ch .dt.ps{fill:var(--pos)}
 .yh{min-height:22px}.yh2{display:block;min-height:17px}.lg.on{color:var(--fg);font-weight:700;font-size:14.5px}.ybs{touch-action:pan-y;-webkit-user-select:none;user-select:none}.ybs i{transition:opacity .15s}.ybs.scr button:not(.at) i{opacity:.3}.ybs.scr .on small{font-weight:400;color:var(--mut)}.ybs .at small{color:var(--fg)!important;font-weight:700!important}
 x-d{display:inline-block;position:relative;pointer-events:none}x-i,x-u,x-l{display:inline-block}x-u{position:absolute;left:0;top:0;white-space:nowrap}
@@ -137,7 +137,7 @@ x-d{display:inline-block;position:relative;pointer-events:none}x-i,x-u,x-l{displ
 /* ---------- navigation ---------- */
 #nav{position:fixed;left:0;right:0;bottom:0;height:calc(72px + env(safe-area-inset-bottom));padding-bottom:env(safe-area-inset-bottom);display:flex;justify-content:space-around;align-items:center;background:var(--bg);border-top:1px solid var(--line);z-index:5}
 #nav .tabs{display:contents}
-#nav button{color:var(--navf);font-size:11.8px;text-align:center;flex:1;min-width:0;padding:6px 0}
+#nav button{color:var(--navf);font-size:12px;text-align:center;flex:1;min-width:0;padding:6px 0}
 #nav button b{display:grid;place-items:center;width:52px;height:28px;margin:0 auto 3px;border-radius:99px;font-size:17.5px}
 #nav button.on{color:var(--nava);font-weight:700}
 [data-style=karty] #nav .on b,[data-style=stopka] #nav .on b{background:var(--c2)}
@@ -302,6 +302,22 @@ input[type=checkbox]{accent-color:var(--bar)}
 @media(max-width:399px){.seg button{padding:8px 11px}.mn .ib{width:30px}.g.xl{font-size:56px}}
 @media(max-width:439px),(min-width:900px) and (max-width:1100px){.hero.lime .seg button,.flt .seg button{padding:8px 9px}.hero.lime .mn .ib,.flt .mn .ib{width:30px}.hero.lime .now,.flt .now{width:32px;height:32px}.stk .pn{gap:7px}}
 @media(max-width:374px){.shd0 .mn .now{width:30px;height:30px;margin-left:10px}.shd0 .mn .ib{width:26px}.shd0 .mn b{font-size:15px}.hero.lime .mn b,.flt .mn b{font-size:14px;letter-spacing:-.01em}.hero.lime .mn .ib,.flt .mn .ib{width:25px}.hero.lime .seg button,.flt .seg button{padding:8px 7px}.hero.lime .now,.flt .now{width:30px;height:30px}}
+/* ---------- version 26: «Вернуть», short questions, an unfinished operation, bigger places for the finger ---------- */
+html,body{overscroll-behavior-y:none}#main,#sheet{overscroll-behavior-y:contain}
+#toast.act{align-items:center;gap:12px;padding:7px 8px 7px 20px;min-height:58px;text-align:left;border-radius:30px}#toast span{min-width:0}#toast.act span{flex:1;line-height:1.25}#toast small{display:block;font-weight:500;opacity:.85;overflow-wrap:anywhere}#toast button{flex:none;height:44px;padding:0 17px;border-radius:99px;background:var(--onf);color:var(--on);font-weight:700}
+@media(max-width:899px){#toast.act{left:14px;right:86px;width:auto;max-width:none;transform:none;bottom:calc(86px + env(safe-area-inset-bottom))}}
+#sheet.ask .h{font-size:21px;line-height:1.25;text-wrap:balance;overflow-wrap:anywhere}#sheet.ask p{margin:8px 0 6px;font-size:15.5px;line-height:1.4}#sheet.ask .btn{margin-top:10px}
+@media(max-width:899px){#sheet.ask{background:#0009;padding:0}#sheet.ask.on{display:flex;flex-direction:column;justify-content:flex-end}#sheet.ask>div{width:100%;max-width:560px;background:var(--bg);border-radius:30px 30px 0 0;padding:10px 20px calc(24px + env(safe-area-inset-bottom));box-shadow:0 -1px 0 var(--trk2)}
+ #sheet:not(.ask):before,#sheet.ask>div:before{content:"";display:block;width:40px;height:4px;border-radius:9px;background:var(--trk2)}#sheet:not(.ask):before{position:absolute;left:50%;top:5px;margin-left:-20px;opacity:.7}#sheet.ask>div:before{margin:0 auto 18px}
+ #sheet.pull:not(.ask){border-radius:30px 30px 0 0;box-shadow:0 -8px 40px #0006;overflow:hidden}}
+.dr{display:flex;align-items:center;gap:2px;padding:9px 9px 9px 18px;margin:0 0 14px;border-radius:30px;background:var(--c2)}.dr>div{flex:1;min-width:0}.dr small{display:block}.dr b{display:block;font-size:17px}.dr .ib{width:40px;color:var(--mut)}.dr .go{flex:none;height:46px;padding:0 17px;border-radius:99px;background:var(--pri);color:var(--prif);font-weight:700}
+@media(min-width:900px){.dr{max-width:560px}}
+.per{margin:0 0 10px}.per small{font-weight:500;opacity:.8;margin-left:3px}
+.dropf body:after{content:"Отпустите, и выписка загрузится";position:fixed;inset:14px;z-index:90;display:grid;place-items:center;border:3px dashed var(--bar);border-radius:30px;background:color-mix(in srgb,var(--bg) 88%,transparent);font-size:26px;font-weight:700;pointer-events:none}
+/* the drawn arrow stays in its place, the area that answers to the finger is 48 px */
+.mn .ib,.seg button,.r>button.mut{position:relative}.mn .ib{font-size:21px}.mn .ib:after,.seg button:after,.r>button.mut:after{content:"";position:absolute}.mn .pv:after{inset:-2px -16px -2px -2px}.mn .nx:after{inset:-2px -2px -2px -16px}.seg button:after{inset:-7px 0}.seg.wide button:after{inset:-3px 0}.r>button.mut:after{inset:-13px -14px}
+.now{position:relative}.now:after{content:"";position:absolute;inset:-6px 0 -6px -10px}[data-style=neon] .hn .now:after,[data-style=stopka] .hs1 .now:after{left:0}
+@media(max-width:374px){#toast.act{padding-left:16px;gap:8px}#toast button,.dr .go{padding:0 13px}}
 </style>
 </head>
 <body>
@@ -312,9 +328,9 @@ input[type=checkbox]{accent-color:var(--bar)}
 <div id="sheet"><div id="sheetBody"></div></div>
 <div id="story"></div>
 <div id="lock"></div>
-<div id="toast"></div>
+<div id="toast" role="status" aria-live="polite"></div>
 <input type="file" id="file" accept=".json,application/json" hidden>
-<input type="file" id="stmt" accept=".xls,.xlsx,.xml,.pdf" hidden>
+<input type="file" id="stmt" multiple accept=".xls,.xlsx,.xml,.pdf" hidden>
 <script src="icons.js"></script>
 <script src="import.js"></script>
 <script src="app.js"></script>

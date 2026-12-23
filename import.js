@@ -278,9 +278,11 @@ let IMPS = [], IMP = null;
 function saveImp() { dbSet('imp', IMPS).catch(e => toast('Не удалось сохранить разбор: ' + e.message)); }
 async function loadImp() { try { IMPS = (await dbGet('imp')) || []; } catch (e) { IMPS = []; } IMPS.forEach(classify); IMP = IMPS[0] || null; }
 function pickStmt() { $('#stmt').value = ''; $('#stmt').click(); }
+// The kind of a file by its first bytes: a bank's app may send it without the right ending.
+async function stmtKind(f) { const b = new Uint8Array(await f.slice(0, 8).arrayBuffer()), s = String.fromCharCode(...b), n = (f.name.toLowerCase().match(/\.(pdf|xlsx?|xml)$/) || [''])[0]; return s.startsWith('%PDF') ? '.pdf' : s.startsWith('PK') ? '.xlsx' : b[0] === 0xD0 && b[1] === 0xCF ? '.xls' : n || (/^(ï»¿)?\s*</.test(s) ? '.xml' : ''); }
 async function onStmtFile(f) {
   try {
-    const own = [...OWN_DEFAULT, ...(S.settings.own || [])].map(x => x.toLowerCase()), name = f.name.toLowerCase();
+    const own = [...OWN_DEFAULT, ...(S.settings.own || [])].map(x => x.toLowerCase()), name = await stmtKind(f);
     let st;
     if (name.endsWith('.xml')) st = parseXml(await f.text(), own);
     else if (name.endsWith('.xls')) st = [parseMbank(readBiff(await f.arrayBuffer()), own)];
@@ -378,7 +380,7 @@ function classify(P) {
     const hit = it.nodup ? null : find(p => (p.c === P.cur && eq(p.t.amt, it.amt)) || (it.orig && ((p.c === it.orig.c && eq(p.t.amt, it.orig.a)) || (p.t.orig && p.t.orig.c === it.orig.c && eq(p.t.orig.a, it.orig.a)))));
     const sm = it.dir === 'out' && !hit ? subMatch(it, n) : null;
     // the same purchase entered by hand in another currency: the amounts are only close, so ask
-    const like = hit || sm || it.nodup ? null : find(p => (p.c === P.cur && p.t.orig && near(p.t.amt, it.amt, 0.04)) || (p.c !== P.cur && Math.abs(p.n - n) <= 1 && near(conv(p.t.amt, p.c, P.cur), it.amt, 0.015)));
+    const like = hit || sm || it.nodup ? null : find(p => (p.c === P.cur && p.t.orig && near(p.t.amt, it.amt, 0.04)) || (p.c !== P.cur && (!p.t.src || p.t.src === 'Upwork' && /upwork/i.test(it.merchant)) && Math.abs(p.n - n) <= 1 && near(conv(p.t.amt, p.c, P.cur), it.amt, 0.015)));
     const split = !hit && !it.nodup && it.dir === 'out' && /upwork/i.test(it.merchant) ? [...new Set(pool.filter(p => !p.used && p.t.src === 'Upwork' && p.c === P.cur && Math.abs(p.n - n) <= 4).map(p => p.n))].map(k => pool.filter(p => !p.used && p.t.src === 'Upwork' && p.c === P.cur && p.n === k)).find(a => a.length > 1 && eq(a.reduce((s, p) => s + p.t.amt, 0), it.amt)) : null;
     if (split) { for (const p of split) p.used = true; Object.assign(it, { auto: true, own: false, q: false, on: false, cat: split[0].t.cat, guess: split[0].t.cat }); continue; }
     const late = hit || sm || like || it.nodup || it.dir !== 'out' || conv(it.amt, P.cur, 'USD') < 50 ? null : (g => okCat(g) ? nearest(n, p => p.t.t === 'e' && p.t.cat === g && Math.abs(p.n - n) <= 6 && (p.c === P.cur ? eq(p.t.amt, it.amt) : near(conv(p.t.amt, p.c, P.cur), it.amt, .015))) : null)(guess(it));
@@ -444,7 +446,7 @@ function impDrop() { const n = impCount(IMP); if (!confirm(n ? `Убрать в�
 function impToggle(k, v) { const it = IMP.items.find(i => i.key === k); if (it) impKeep(() => { it.on = v; it.ans = it.ans || 'man'; }); }
 function impCat(k, v) { const it = IMP.items.find(i => i.key === k); if (it) { it.cat = v; it.ans = it.ans || 'man'; saveImp(); } }
 const impKw = it => it.merchant.toLowerCase().replace(/^перевод:\s*/, '').trim();
-function impRule(kw, cat) { if (kw.length < 3 || isUnk(cat)) return; S.rules = S.rules || []; const r = S.rules.find(r => r.kw === kw); if (r) { Object.assign(r, { cat, u: Date.now() }); delete r.x; } else S.rules.push({ id: uid(), kw, cat, u: Date.now() }); }
+function impRule(kw, cat) { if (kw.length < 3 || isUnk(cat)) return; S.rules = S.rules || []; let r = S.rules.find(r => r.kw === kw && r.lo == null); if (r) { Object.assign(r, { cat, u: Date.now() }); delete r.x; } else S.rules.push(r = { id: uid(), kw, cat, u: Date.now() }); return r; }
 // The user's answer to one unclear operation; the same answer goes to the other open questions about the same payee.
 function impAns(k, how, v) {
   const it = IMP.items.find(i => i.key === k); if (!it || (how === 'cat' && !v)) return;

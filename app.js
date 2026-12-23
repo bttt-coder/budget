@@ -49,7 +49,7 @@ function idb() { return dbP = dbP || new Promise((res, rej) => { const r = index
 async function dbGet(k) { const d = await idb(); return new Promise((res, rej) => { const q = d.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); }); }
 async function dbSet(k, v) { const d = await idb(); return new Promise((res, rej) => { const t = d.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = res; t.onerror = () => rej(t.error); }); }
 let saveT = 0, savePend = false;
-function flush() { if (!savePend) return Promise.resolve(); clearTimeout(saveT); savePend = false; return dbSet('state', S).catch(e => toast('Не удалось сохранить: ' + e.message)); }
+function flush() { if (!savePend) return Promise.resolve(); clearTimeout(saveT); savePend = false; return dbSet('state', S).then(() => BC?.postMessage(1)).catch(e => toast('Не удалось сохранить: ' + e.message)); }
 // L.dirty = time of the last change that Google Drive does not have yet.
 function save(noSync) { savePend = true; clearTimeout(saveT); saveT = setTimeout(flush, 30); if (!noSync) { L.dirty = Date.now(); saveL(); scheduleSync(); } }
 addEventListener('pagehide', flush);
@@ -152,7 +152,7 @@ function recPaid() {
 }
 function payRec(id) {
   const r = S.rec.find(x => x.id === id), c = r && accMap.get(r.acc); if (!c) return; openTx(null, 'e', r.cat); if (!F) return;
-  Object.assign(F, { acc: r.acc, cur: c.cur, expr: String(r.amt).replace('.', ','), note: r.name, manual: false, fresh: true }); drawTx();
+  Object.assign(F, { acc: r.acc, cur: c.cur, expr: String(r.amt).replace('.', ','), note: r.name, manual: false, fresh: true }); F.was = sig(F); drawTx();
 }
 
 /* ---------- merge (import + sync) ---------- */
@@ -176,24 +176,30 @@ function mergeSettings(R) {
 function setS(k, v) { const s = S.settings; if (!s.at) { const at = {}; for (const x of Object.keys(s)) if (x !== 'u') at[x] = s.u || 0; s.at = at; } s[k] = v; s.at[k] = s.u = Date.now(); save(); }
 
 /* ---------- UI shell ---------- */
-let toastT = 0;
-function toast(m) { const t = $('#toast'); t.textContent = m; t.style.display = 'block'; clearTimeout(toastT); toastT = setTimeout(() => t.style.display = 'none', 2600); }
+let toastT = 0, toastF = null;
+// A message; with btn it stays for seven seconds and its button does fn.
+function toast(m, btn, fn, line) {
+  if (line && L.hide) line = line.replace(/\d[\d\s]*(?:[.,]\d+)?/g, '••• '); const t = $('#toast'); clearTimeout(toastT); toastF = fn || null; t.className = fn ? 'act' : ''; t.innerHTML = `<span>${esc(m)}${line ? `<small>${esc(line)}</small>` : ''}</span>${fn ? `<button onclick="toastDo()">${btn}</button>` : ''}`; t.style.display = fn ? 'flex' : 'block';
+  if (fn && !calm()) anim(t, [{ opacity: 0, translate: '0 14px' }, { opacity: 1, translate: '0 0' }], 200); toastT = setTimeout(toastHide, fn ? 7000 : 2600);
+}
+function toastHide() { clearTimeout(toastT); toastF = null; $('#toast').style.display = 'none'; }
+function toastDo() { const f = toastF; toastHide(); f?.(); }
 // Screens and sheets are history entries, so the phone's Back button steps back instead of leaving the app.
 let popSkip = 0, depth = 0; // depth: history entries of the open sheet (1 = the sheet, 2 = the category picker inside it)
 function clearFilters() { search = ''; fAcc = ''; fil = null; }
-function go(v, s, keep) { if (v === 'ops' && !keep) clearFilters(); const ch = v !== view || (s || '') !== sub; view = v; sub = s || ''; if (ch) history.pushState({ v: view, s: sub }, ''); render(); $('#main').scrollTop = 0; }
+function go(v, s, keep) { if (v === 'ops' && !keep) clearFilters(); const ch = v !== view || (s || '') !== sub; view = v; sub = s || ''; if (ch) { history.replaceState({ ...history.state, y: $('#main').scrollTop }, ''); history.pushState({ v: view, s: sub }, ''); } render(); $('#main').scrollTop = 0; }
 function back(v) { if (history.state?.v) history.back(); else go(v); }
 const bk = v => `<button class="ib" onclick="back('${v}')" aria-label="Назад">${ic('chevron-left')}</button>`;
 // Opens «Операции» with exactly these records (from «Команда» and «Обзор»).
 function showList(i) { const [label, ids] = LISTS[i]; clearFilters(); fil = { label, ids: new Set(ids) }; go('ops', '', true); }
-function sheetOpen() { const el = $('#sheet'); if (!el.classList.contains('on')) { el.classList.add('on'); if (!calm()) (innerWidth < 900 ? el : el.firstElementChild).animate([{ transform: 'translateY(9%)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 230, easing: EASE }); depth = 1; history.pushState({ sheet: 1, v: view, s: sub }, ''); tint(); } }
+function sheetOpen() { const el = $('#sheet'); if (toastF) toastHide(); if (!el.classList.contains('on')) { el.classList.add('on'); if (!calm()) (innerWidth < 900 ? el : el.firstElementChild).animate([{ transform: 'translateY(9%)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 230, easing: EASE }); depth = 1; history.pushState({ sheet: 1, v: view, s: sub }, ''); tint(); } }
 addEventListener('popstate', e => {
   if (popSkip > 0) { popSkip--; return; }
   if ($('#sheet').classList.contains('on')) {
     if (depth === 2) { depth = 1; F.pick = F.then = false; return drawTx(); } // Back in the category picker returns to the amount
     return closeSheet(true);
   }
-  if (ST) { const f = ST.then; storyClose(); return f?.(); } const fr = view === 'co' && [sub, $('#main .co .ci')?.getBoundingClientRect()], st = e.state || {}; view = st.v || 'home'; sub = st.s || ''; if (view === 'imp' && !IMP) view = 'home'; render(); if (fr && view === 'home') fly(lpIcon($(`#main [data-lp="${fr[0]}"]`)), fr[1]);
+  if (ST) { const f = ST.then; storyClose(); return f?.(); } const fr = view === 'co' && [sub, $('#main .co .ci')?.getBoundingClientRect()], st = e.state || {}; view = st.v || 'home'; sub = st.s || ''; if (view === 'imp' && !IMP) view = 'home'; render(); $('#main').scrollTop = st.y || 0; if (fr && view === 'home') fly(lpIcon($(`#main [data-lp="${fr[0]}"]`)), fr[1]);
 });
 const TM = '<svg viewBox="0 0 24 24" aria-hidden="true"><g fill="currentColor"><rect x="3.5" y="4" width="17" height="4.2" rx="1.2"/><rect x="9.9" y="4" width="4.2" height="16.500" rx="1.2"/><rect x="6.8" y="11.6" width="10.4" height="2.4" rx="1"/></g></svg>';
 function drawNav() {
@@ -245,7 +251,7 @@ function txRow(t) {
   return `<button class="tx" onclick="openTx('${t.id}')">${catBox(c)}<div class="n">${esc(sv || catName(t.cat))}<small>${esc(subl)}</small></div><div class="a ${t.t === 'i' ? 'pos' : ''}">${t.t === 'i' ? '+' : '−'}${money(t.amt, a?.cur)}</div></button>`;
 }
 let teamYear = true;
-const yearMode = () => (repYear && view === 'rep') || (teamYear && view === 'team');
+const yearMode = () => (repYear && view === 'rep') || (teamYear && view === 'team') || (view === 'ops' && findBy() === 'y');
 function monthNav() { const [y, m] = month.split('-').map(Number); const n = today(), far = yearMode() ? y !== +n.slice(0, 4) : month !== n.slice(0, 7), t = yearMode() ? 'К этому году' : 'К этому месяцу';
   return `<div class="r mn"><button class="ib pv" onclick="shiftMonth(-1)" aria-label="Назад">${ic('chevron-left')}</button><b>${yearMode() ? y : MONTHS[m - 1] + ' ' + y}</b><button class="ib nx" onclick="shiftMonth(1)" aria-label="Вперёд">${ic('chevron-right')}</button>${far ? `<button class="now" onclick="toNow()" aria-label="${t}" title="${t}"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M4 7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM16 3v3M8 3v3"/><text x="12" y="17.4" text-anchor="middle" fill="currentColor" font-size="10.5" font-weight="800">${+n.slice(8)}</text></svg></button>` : ''}</div>`; }
 function toNow() { const n = today().slice(0, 7), d = month < n ? 1 : -1; month = n; turn(d); }
@@ -403,6 +409,107 @@ function catBarNow(top, amount) {
   if (F.t !== 'e' || !top || shareOf(catMap.get(F.cat))) return ''; const o = catNow(top.id), add = amount > 0 ? conv(amount, F.cur, MAINC()) : 0, mx = Math.max(o.v + add, o.u) * 1.04; if (mx < 1) return ''; const w = v => (v / mx * 100).toFixed(1);
   return `<div class="cx"><div class="r"><span class="cut">${esc(top.name)} ${inOf(F.d.slice(0, 7))}</span><b>${mv(o.v + add)}</b></div><div class="cxb"><i style="width:${w(o.v)}%"></i><u style="width:${w(add)}%"></u>${o.u >= 1 ? `<x-m style="left:${w(o.u)}%"></x-m>` : ''}</div><small>${o.u >= 1 ? 'обычно ' + mv(o.u) + ' в месяц' : '&nbsp;'}</small></div>`;
 }
+
+/* ---------- «Вернуть» ---------- */
+// What a change touches is copied first; the copies come back as a newer version, so the other devices get them too.
+const keep = (k, ids) => ids.map(id => [k, id, structuredClone((S[k] || []).find(x => x.id === id) || null)]);
+function undo(K, msg) {
+  const now = Date.now(), body = o => JSON.stringify({ ...o, u: 0 });
+  for (const [k, id, was] of K) { const l = S[k] || [], i = l.findIndex(x => x.id === id); if (i < 0 || was && body(was) === body(l[i])) continue; const u = Math.max(now, (l[i].u || 0) + 1); l[i] = was ? { ...was, u } : { ...l[i], x: 1, u }; }
+  save(); soft(); toast(msg);
+}
+const opLine = t => { const c = accMap.get(t.acc)?.cur, m = money(t.amt, c).replace(/\s/g, '\u00a0'); return t.t === 'x' ? 'Обмен ' + m : DEBT[t.t] ? t.who + ' ' + m : `${catMap.get(t.cat)?.name || 'Без категории'} ${t.t === 'i' ? '+' : '−'}${m}`; };
+// Deleting needs no question: the button brings the record back.
+function drop(k, o, line) { const K = keep(k, [o.id]); if (F) F.done = true; o.x = 1; o.u = Date.now(); save(); closeSheet(); render(); toast('Удалено', 'Вернуть', () => undo(K, 'Возвращено'), line); }
+
+/* ---------- a short question from the bottom of the screen ---------- */
+let askF = [];
+function ask(h, text, btns) {
+  askF = btns.map(b => b[1]); if (depth === 2) { depth = 1; popSkip++; history.back(); } const s = $('#sheet'), had = s.classList.contains('on'); s.classList.remove('calc'); s.classList.add('ask'); s.scrollTop = 0;
+  $('#sheetBody').innerHTML = `<div class="h">${esc(h)}</div><p class="mut">${esc(text)}</p>${btns.map(([n], i) => `<button class="btn ${i ? 'sec' : ''}" onclick="askDo(${i})">${esc(n)}</button>`).join('')}`;
+  sheetOpen(); if (had && !calm()) anim($('#sheetBody'), [{ transform: innerWidth < 900 ? 'translateY(100%)' : 'translateY(9%)', opacity: innerWidth < 900 ? 1 : 0 }, { transform: 'none', opacity: 1 }], 260);
+}
+function askDo(i) { const f = askF[i]; closeSheet(); f?.(); }
+$('#sheet').addEventListener('click', e => { if (e.target.id === 'sheet' && e.target.classList.contains('ask')) closeSheet(); });
+
+/* ---------- a category corrected once ---------- */
+const payKey = s => (s || '').toLowerCase().replace(/^(перевод|от):\s*/, '').replace(/[^a-zа-яё0-9]+/gi, ' ').trim();
+// Only payments taken from a bank: there the payee is always written the same way. A note typed by hand is about one operation.
+function sameOps(was, t) {
+  if (!was?.src || was.t !== t.t || !was.cat || was.cat === t.cat || !/^[ei]$/.test(t.t)) return []; const k = payKey(was.note), sid = was.sid || was.rid; if (k.length < 3 && !sid) return [];
+  return S.tx.filter(x => !x.x && x.id !== t.id && x.t === t.t && x.cat === was.cat && x.src && (k.length > 2 && payKey(x.note) === k || sid && (x.sid || x.rid) === sid));
+}
+// The next statements put this payee into the new category by themselves.
+function learn(was, cat, K) {
+  if (was.src === 'Upwork' || isUnk(cat)) return; const kw = was.note.toLowerCase().replace(/^(перевод|от):\s*/, '').trim(), r = (S.rules || []).find(r => r.kw === kw && r.lo == null); if (r) K.push(...keep('rules', [r.id])); const n = impRule(kw, cat); if (n && !r) K.push(['rules', n.id, null]);
+  const sub = S.rec.find(q => q.id === (was.sid || was.rid) && !q.x && q.cat === was.cat); if (sub) { K.push(...keep('rec', [sub.id])); sub.cat = cat; sub.u = Date.now(); }
+  if (IMPS.length) { IMPS.forEach(classify); saveImp(); }
+}
+function offerSame(was, t, K) {
+  const l = sameOps(was, t); if (!l.length) { const s = (was?.note || '').toLowerCase(); if (was?.src && was.cat !== t.cat && was.t === t.t && live(S.rules || []).some(r => r.lo == null && r.cat === was.cat && s.includes(r.kw))) { learn(was, t.cat, K); save(); } return false; }
+  const nm = srvOf(was.note) && isSoft(catMap.get(t.cat)) ? srvOf(was.note) : was.note.replace(/^(Перевод|От):\s*/, ''), n = l.length, line = opLine(t);
+  ask(`${nm.length > 34 ? nm.slice(0, 32).trim() + '…' : nm} теперь «${catMap.get(t.cat).name}»`, `Есть ещё ${n} ${plural(n, 'такой платёж', 'таких платежа', 'таких платежей')}. Исправить ${n > 1 ? 'их' : 'его'} тоже и запомнить на будущее?`, [
+    [n > 1 ? 'Исправить все ' + (n + 1) : 'Исправить оба', () => { const u = Date.now(); for (const x of l) { const o = S.tx.find(q => q.id === x.id); if (!o || o.x) continue; K.push(...keep('tx', [o.id])); o.cat = t.cat; o.u = u; } learn(was, t.cat, K); save(); soft(); toast('Исправлено: ' + (n + 1), 'Отменить', () => undo(K, 'Отменено'), 'и запомнил'); }],
+    ['Только этот', () => toast('Сохранено', 'Отменить', () => undo(K, 'Отменено'), line)]]); return true;
+}
+
+/* ---------- search: a sum or words ---------- */
+const low = s => String(s || '').toLowerCase().replace(/ё/g, 'е');
+const CURW = [[/^(сом.*|kgs|с)$/, 'KGS'], [/^(\$|usd|дол.*)$/, 'USD'], [/^(€|eur|евро)$/, 'EUR'], [/^(₺|try|tl|лир.*)$/, 'TRY'], [/^(฿|thb|бат.*)$/, 'THB'], [/^(₽|rub|р|руб.*)$/, 'RUB'], [/^(₸|kzt|тенге)$/, 'KZT']];
+// "920", "12 500 сом", "$45,73": a whole number also finds the same sum with kopecks.
+function finder(q) {
+  const m = low(q).match(/^[-−+]?\s*([^\d\s.,-]*)\s*(\d[\d\s]*(?:[.,]\d+)*)\s*([^\d\s.,-]*)\.?$/), w = m && (m[1] || m[3]), cur = w ? (CURW.find(([re]) => re.test(w)) || [])[1] : '';
+  if (m && (!w || cur)) {
+    const v = pn(m[2]), dec = /[.,]\d{1,2}\s*$/.test(m[2]), eq = (a, c) => a != null && (!cur || c === cur) && (dec ? Math.abs(a - v) < .006 : Math.trunc(a) === v || Math.round(a) === v), num = new RegExp('(^|\\D)' + m[2].replace(/\D/g, '') + '(\\D|$)');
+    return t => eq(t.amt, accMap.get(t.acc)?.cur) || t.t === 'x' && eq(t.toAmt, accMap.get(t.to)?.cur) || !!t.orig && eq(t.orig.a, t.orig.c) || !cur && !dec && num.test(t.note || '');
+  }
+  const ws = low(q).split(/\s+/), names = new Map(), nm = id => { if (!names.has(id)) names.set(id, low(catName(id))); return names.get(id); };
+  return t => { const s = low(t.note) + ' ' + low(t.who) + ' ' + (t.cat ? nm(t.cat) + ' ' + low(srvT(t)) : ''); return ws.every(w => s.includes(w)); };
+}
+const findBy = () => search.trim() && !fil ? L.sp || 'a' : ''; // m: this month, y: this year, a: all time
+
+/* ---------- an operation that was not finished ---------- */
+// Kept on this device only. It is remembered when the sheet is closed and also when the phone closes the app.
+const DKEYS = ['k', 'id', 't', 'acc', 'cur', 'expr', 'debit', 'manual', 'to', 'toAmt', 'manualTo', 'cat', 'trip', 'd', 'note', 'rep', 'was'];
+const sig = f => JSON.stringify([f.t, f.acc, f.cur, f.expr, f.t === 'x' ? f.to : '', f.cat, f.d, f.note.trim(), f.trip, f.rep, f.manual && f.debit, f.manualTo && f.t === 'x' && f.toAmt]);
+function draftKeep(f) {
+  if (sig(f) !== f.was && (calc(f.expr) > 0 || !f.id && f.note.trim())) L.draft = { f: Object.fromEntries(DKEYS.map(k => [k, f[k]])), at: Date.now() }; else if (L.draft?.f.k === f.k) delete L.draft; else return;
+  saveL();
+}
+const draft = () => { const d = L.draft; return d && Date.now() - d.at < 7 * 864e5 && accMap.has(d.f.acc) && !accMap.get(d.f.acc).x && (!d.f.id || S.tx.some(t => t.id === d.f.id && !t.x)) ? d.f : null; };
+const draftSum = f => calc(f.expr) > 0 ? money(calc(f.expr), f.cur) : f.note.trim(), draftName = f => f.t === 'x' ? 'Обмен' : catMap.get(f.cat)?.name || (calc(f.expr) > 0 && f.note.trim()) || (f.t === 'i' ? 'Доход' : 'Расход');
+function draftCard() { const f = draft(); return !f ? '' : `<div class="card dr"><div><small>Не дописали: ${esc(draftName(f))}</small><b class="cut">${esc(draftSum(f))}</b></div><button class="ib" onclick="delete L.draft;saveL();render()" aria-label="Убрать">${ic('x')}</button><button class="go" onclick="draftOpen()">Продолжить</button></div>`; }
+function draftOpen() { const f = draft(); if (!f) return soft(); F = { ...f, pick: false, fresh: false, noteOn: !!f.note }; if (F.cat && (!catMap.has(F.cat) || catMap.get(F.cat).x)) F.cat = ''; if (F.to && !accMap.has(F.to)) F.to = F.acc; drawTx(); }
+function draftClosed(f) {
+  const had = L.draft?.f.k; draftKeep(f); if (L.draft?.f.k !== f.k) { if (had === f.k) soft(); return; }
+  soft(); if (view === 'home' && $('#main').scrollTop < 60 && $('#main .dr')) { if (!calm()) anim($('#main .dr'), [{ transform: 'scale(.94)', opacity: 0 }, { transform: 'none', opacity: 1 }], 260); } else toast('Не сохранено', 'Продолжить', draftOpen, draftName(f) + ' ' + draftSum(f));
+}
+{ const hold = () => { if (F && !F.done && $('#sheet').classList.contains('on')) draftKeep(F); }; addEventListener('pagehide', hold); document.addEventListener('visibilitychange', () => { if (document.hidden) hold(); }); }
+
+/* ---------- how the app was opened: the menu of its icon, or a statement sent from the bank's app ---------- */
+async function arrive() {
+  const p = new URLSearchParams(location.search), got = []; if (location.search) history.replaceState(history.state, '', location.pathname);
+  try { if (await window.caches?.has('tmoney-in')) { const c = await caches.open('tmoney-in'); for (const k of await c.keys()) got.push(new File([await (await c.match(k)).blob()], decodeURIComponent(new URL(k.url).search.slice(1)) || 'выписка')); await caches.delete('tmoney-in'); } } catch { }
+  if (got.length) return stmtFiles(got); if (!live(S.accounts).length) return;
+  if (p.has('in')) stmtSheet('Файл не пришёл', 'Банк прислал ссылку или текст, а не файл. Сохраните выписку на телефон и выберите её здесь.'); else if (p.has('new')) openTx(null, 'e'); else if (p.has('stmt')) { if (IMPS.length) go('imp'); else stmtSheet(); }
+}
+function stmtSheet(h, text) { ask(h || 'Загрузить выписку', text || 'Подходят PDF, XLS, XLSX и XML. Ещё быстрее прямо из банка: нажмите там «Поделиться» и выберите T-Money.', [['Выбрать файл', pickStmt], ['Закрыть']]); }
+async function stmtFiles(l) { l = [...l]; if (!live(S.accounts).length) return toast('Сначала загрузите свои данные'); for (const f of l) await onStmtFile(f); if (/^Читаю/.test($('#toast').textContent)) toastHide(); }
+// On the computer a statement can be dropped on the window.
+{ const D = document.documentElement.classList, free = e => [...(e.dataTransfer?.types || [])].includes('Files') && !$('#lock').classList.contains('on') && !$('#sheet').classList.contains('on');
+  addEventListener('dragover', e => { if (free(e)) { e.preventDefault(); D.add('dropf'); } }); addEventListener('dragleave', e => { if (!e.relatedTarget) D.remove('dropf'); }); addEventListener('drop', e => { D.remove('dropf'); if (!free(e)) return; e.preventDefault(); stmtFiles(e.dataTransfer.files); }); }
+// Two windows of the app on one computer: what one of them saves, the other takes over, so neither writes over the other.
+const BC = window.BroadcastChannel ? new BroadcastChannel('tmoney') : null;
+if (BC) BC.onmessage = async () => { try { const d = await dbGet('state'); if (d && merge(d)) soft(); } catch { } };
+addEventListener('storage', e => { if (e.key === 'budget.local' && e.newValue) try { const d = L.draft; Object.assign(L, JSON.parse(e.newValue)); if (d && !JSON.parse(e.newValue).draft) delete L.draft; } catch { } });
+
+/* ---------- on the phone a sheet is pulled down to close it ---------- */
+{ const s = $('#sheet'); let p = null; const el = () => s.classList.contains('ask') ? $('#sheetBody') : s, end = () => { s.classList.remove('pull'); el().style.transform = ''; };
+  s.addEventListener('touchstart', e => { const t = e.touches[0]; p = e.touches.length === 1 && innerWidth < 900 && s.scrollTop <= 0 && !e.target.closest('.kp,input') ? { x: t.clientX, y: t.clientY, t: e.timeStamp, d: 0 } : null; }, { passive: true });
+  s.addEventListener('touchmove', e => { if (!p) return; const t = e.touches[0], x = Math.abs(t.clientX - p.x), y = t.clientY - p.y; if (e.touches.length > 1 || s.scrollTop > 0) { p = null; return end(); } if (!p.on) { if (x > 10 && x > y || y < -6) p = null; if (!p || y < 12) return; p.on = true; s.classList.add('pull'); } p.d = Math.max(0, y - 12); el().style.transform = `translateY(${p.d}px)`; }, { passive: true });
+  s.addEventListener('touchcancel', () => { if (p?.on) end(); p = null; }, { passive: true });
+  s.addEventListener('touchend', e => { const q = p; p = null; if (!q?.on) return; const from = q.d, out = from > 140 || from > 50 && e.timeStamp - q.t < 280, n = el(); end(); if (!out) { if (!calm()) anim(n, [{ transform: `translateY(${from}px)` }, { transform: 'none' }], 220); return; }
+    if (calm()) return history.back(); s.classList.add('pull'); n.animate([{ transform: `translateY(${from}px)` }, { transform: 'translateY(100%)' }], { duration: 170, easing: 'ease-in' }).onfinish = () => { s.classList.remove('pull'); history.back(); }; }, { passive: true }); }
 
 /* ---------- look: four styles, light and dark. Chosen on every device separately ---------- */
 const STYLES = { les: ['Лес и лайм', 'тёмно-зелёный и лайм', 1], neon: ['Неон', 'чёрный и светящийся лайм'], stopka: ['Стопка', 'категории яркими картами', 1], karty: ['Карты', 'счета как банковские карты', 1] }; // 1: there is a light version too
@@ -587,7 +694,7 @@ function homeGrid() {
   const shown = showAll || tops.length <= Math.max(N, pick.size) + 1 ? tops : tops.filter(c => pick.has(c.id)), more = tops.length - shown.length, big = mv(sum), T = homeTail();
   const cells = shown.map(c => catCell(c, tot.get(c.id) || 0)).join('') + (more > 0 || showAll && tops.length > Math.max(N, pick.size) + 1 ? moreCell(more) : '');
   const donut = `<button class="dn ${shown.length < 8 ? 'top' : ''}" onclick="${flip}turn(0)" aria-label="Показать ${type === 'e' ? 'доходы' : 'расходы'}">${ring([...tot].filter(([, v]) => v > 0), [...tot.values()].reduce((s, v) => s + Math.max(0, v), 0), 3.6)}<div><div><small class="mut">${type === 'e' ? 'Расходы' : 'Доходы'}</small><div class="g" data-n="sum" style="font-size:${big.length > 10 ? 15 : 20}px">${big}</div><small data-n="oth" class="${type === 'e' && other >= 0 ? 'pos' : 'mut'}">${sgn(type === 'e' ? other : -other)}</small></div></div></button>`;
-  return `<div class="home"><div><div class="hero sm"><div class="r hd"><button class="tt" onclick="go('accs')"><span class="hl">Все счета</span><span class="g fit">${mv(totalAll())}</span></button>${headIcons()}</div>${monthNav()}</div>
+  return `<div class="home"><div><div class="hero sm"><div class="r hd"><button class="tt" onclick="go('accs')"><span class="hl">Все счета</span><span class="g fit">${mv(totalAll())}</span></button>${headIcons()}</div>${monthNav()}</div>${draftCard()}
   <div class="sl"><div class="cg ${shown.length < 4 ? 'few' : ''}" ${shown.length < 4 ? `style="--n:${shown.length || 1}"` : ''}>${donut}${cells}</div>${type === 'i' ? siteCells() : ''}</div>
   ${L.lastAcc ? '' : `<small class="mut" style="display:block;text-align:center;margin-top:14px">Нажмите на категорию, чтобы записать ${type === 'e' ? 'расход' : 'доход'}, подержите палец, чтобы увидеть её операции. Круг в центре переключает расходы и доходы.</small>`}
   ${T.stmt}</div>
@@ -612,7 +719,7 @@ function inside(id, o, name, n) {
 function homeNeon() {
   const type = homeType(), G = repGroups(type, month), W = pageW(), desk = innerWidth >= 900, T = homeTail(), mx = Math.max(0, G.rows[0]?.[1].v || 0) || 1;
   const pills = G.rows.map(([id, o], k) => { const c = catMap.get(id), nm = c?.name || 'Без категории', op = open.has(id); return `<div class="np ${k ? '' : 'f'} ${op ? 'op' : ''}"><button class="r" ${c ? `data-lp="${id}"` : ''} aria-expanded="${op}" onclick="tog('${id}')"><i data-w="p${id}" style="width:${Math.max(desk ? 11 : 12, o.v / mx * 100).toFixed(1)}%;--a:${Math.max(.12, .36 - k * .022).toFixed(3)}"></i><span class="cut">${ic(catIcon(c))} ${esc(nm)}</span><b data-n="a${id}">${mv(o.v)}</b></button>${op ? `<div class="ins">${inside(id, o, nm, 6)}<button class="btn" onclick="openTx(null,null,'${id}')">${ic('plus')} Записать в «${esc(nm)}»</button></div>` : ''}</div>`; }).join('');
-  return `<div class="hn">${sumHead(type, G.sum)}<div class="hng"><div><div class="sl">${climb(type, desk ? Math.max(420, W - 476) : W, desk ? 330 : 176)}</div><div class="deskb">${yearBars()}</div></div><div class="sl">${pills || '<p class="mut">За этот месяц записей ещё нет.</p>'}<button class="btn deskb" onclick="openTx(null,'${type}')">${ic('plus')} Записать ${type === 'e' ? 'расход' : 'доход'}</button></div></div>${otherCats(type, new Map(G.rows))}${T.stmt}${T.due}${T.debts}</div>${FAB}`;
+  return `<div class="hn">${sumHead(type, G.sum)}${draftCard()}<div class="hng"><div><div class="sl">${climb(type, desk ? Math.max(420, W - 476) : W, desk ? 330 : 176)}</div><div class="deskb">${yearBars()}</div></div><div class="sl">${pills || '<p class="mut">За этот месяц записей ещё нет.</p>'}<button class="btn deskb" onclick="openTx(null,'${type}')">${ic('plus')} Записать ${type === 'e' ? 'расход' : 'доход'}</button></div></div>${otherCats(type, new Map(G.rows))}${T.stmt}${T.due}${T.debts}</div>${FAB}`;
 }
 // A category as a bright pass in a stack; the open one shows its year and its operations.
 function homeStack() {
@@ -625,7 +732,7 @@ function homeStack() {
     return `<div class="hs1"><div class="r mh"><button class="bk0" onclick="back('home')">${ic('chevron-left')} <b>Категории</b></button>${monthNav()}</div><div class="po"><div class="ps opn sl" style="--p:${passColor(c)}"><span class="r"><span class="pn"><i>${ic(catIcon(c))}</i><b class="cut">${esc(c.name)}</b></span>${k ? `<b class="pt">${timesTag(k)}</b>` : ''}</span><span class="g fit xl" data-n="opn">${mv(v)}</span><b class="po1">${u >= 1 ? 'обычно ' + mv(u) + ' в месяц' : 'в этом месяце'}</b>${mini(sub)}<div class="cutl"></div>${inside(sub, o, c.name, 8) || '<p>В этом месяце операций нет.</p>'}<button class="btn" onclick="openTx(null,null,'${sub}')">${ic('plus')} Добавить в «${esc(c.name)}»</button></div>
     <div class="stk">${G.rows.filter(([id]) => id !== sub).map(pass).join('')}</div></div></div>`;
   }
-  return `<div class="hs1">${sumHead(type, G.sum)}<div class="stk sl">${G.rows.map(pass).join('') || '<p class="mut">За этот месяц записей ещё нет.</p>'}</div>${otherCats(type, new Map(G.rows))}${T.stmt}${T.due}${T.debts}</div>${FAB}`;
+  return `<div class="hs1">${sumHead(type, G.sum)}${draftCard()}<div class="stk sl">${G.rows.map(pass).join('') || '<p class="mut">За этот месяц записей ещё нет.</p>'}</div>${otherCats(type, new Map(G.rows))}${T.stmt}${T.due}${T.debts}</div>${FAB}`;
 }
 
 /* ---------- «Обзор» ---------- */
@@ -688,17 +795,19 @@ function vCatOps() {
   <button class="fab plus" onclick="openTx(null,null,'${c.id}')" aria-label="Записать в «${att(c.name)}»">${ic('plus')}</button>`;
 }
 function vOps() {
-  const accs = shownAccs(), q = search.trim().toLowerCase();
-  let list = sortedTx().filter(t => (!fil || fil.ids.has(t.id)) && (!fAcc || t.acc === fAcc || t.to === fAcc));
-  if (q) list = list.filter(t => (t.note || '').toLowerCase().includes(q) || (t.who || '').toLowerCase().includes(q) || catName(t.cat).toLowerCase().includes(q)); else if (!fil) list = list.filter(t => t.d.startsWith(month));
+  const accs = shownAccs(), q = search.trim(), per = findBy(), ok = q && finder(q), y = month.slice(0, 4);
+  let list = sortedTx().filter(t => (!fil || fil.ids.has(t.id)) && (!fAcc || t.acc === fAcc || t.to === fAcc) && (!ok || ok(t))), cnt = { m: 0, y: 0, a: list.length };
+  if (per) for (const t of list) if (t.d.startsWith(y)) { cnt.y++; if (t.d.startsWith(month)) cnt.m++; }
+  if (per ? per !== 'a' : !fil) list = list.filter(t => t.d.startsWith(per === 'y' ? y : month));
   const one = fil && sub, srv = fil && !one && !q && !fAcc ? srvCard(list) : ''; if (one) list = list.filter(t => (srvOf(t.note) || OTHER) === one);
   const all = list.length, sum = list.reduce((s, t) => s + (flowOf(t) === 'e' ? sval(t) : 0), 0), inc = list.reduce((s, t) => s + (flowOf(t) === 'i' ? sval(t) : 0), 0); list = list.slice(0, 300);
   let html = '';
   html = dayRows(list);
-  return `<div class="nrw"><div class="hero sm"><div class="r"><span class="h">Операции</span>${q || fil ? '' : monthNav()}</div><div class="r io"><span>Расходы <b data-n="se">${mv(sum)}</b></span><span>Доходы <b data-n="si">${mv(inc)}</b></span></div></div><div class="sb">${ic('search')}<input class="search" placeholder="Поиск по заметкам и категориям" value="${att(search)}" oninput="search=this.value;clearTimeout(window._s);window._s=setTimeout(()=>{render();const e=document.querySelector('.search');e.focus();e.setSelectionRange(e.value.length,e.value.length)},350)">${search ? `<button class="ib" onclick="search='';render()" aria-label="Очистить">${ic('x')}</button>` : ''}</div>
-  <div class="chips" style="margin-bottom:12px"><button class="pill ${fAcc ? '' : 'on'}" onclick="fAcc='';render()">Все счета</button>${accs.map(a => `<button class="pill ${fAcc === a.id ? 'on' : ''}" onclick="fAcc='${a.id}';render()">${esc(a.name)}</button>`).join('')}</div>
+  return `<div class="nrw"><div class="hero sm"><div class="r"><span class="h">Операции</span>${per === 'a' || fil ? '' : monthNav()}</div><div class="r io"><span>Расходы <b data-n="se">${mv(sum)}</b></span><span>Доходы <b data-n="si">${mv(inc)}</b></span></div></div><div class="sb">${ic('search')}<input class="search" enterkeyhint="search" autocomplete="off" placeholder="Название или сумма" value="${att(search)}" oninput="search=this.value;clearTimeout(window._s);window._s=setTimeout(()=>{render();const e=document.querySelector('.search');e.focus();e.setSelectionRange(e.value.length,e.value.length)},350)">${search ? `<button class="ib" onclick="search='';render()" aria-label="Очистить">${ic('x')}</button>` : ''}</div>
+  ${per ? `<div class="seg wide per">${[['m', MONTHS[+month.slice(5) - 1]], ['y', y + ' год'], ['a', 'Всё время']].map(([k, n]) => `<button class="${per === k ? 'on' : ''}" aria-pressed="${per === k}" onclick="L.sp='${k}';saveL();turn(0)">${n} <small>${cnt[k]}</small></button>`).join('')}</div>` : ''}
+  ${per && !fAcc ? '' : `<div class="chips" style="margin-bottom:12px"><button class="pill ${fAcc ? '' : 'on'}" onclick="fAcc='';render()">Все счета</button>${accs.map(a => `<button class="pill ${fAcc === a.id ? 'on' : ''}" onclick="fAcc='${a.id}';render()">${esc(a.name)}</button>`).join('')}</div>`}
   ${fil ? `<button class="pill on" style="margin-bottom:8px" onclick="${one ? "back('ops')" : 'fil=null;render()'}">${esc(fil.label)}${one ? ' · ' + one : ''} ${ic('x')}</button>` : ''}
-  ${q || fil ? `<small class="mut" style="display:block">Найдено: ${all}${all > 300 ? ' · показаны последние 300' : ''}</small>` : ''}${srv}<div class="lines ${is('les') ? '' : 'pl'} sl">${html || '<p class="mut" style="margin-top:20px">Операций нет.</p>'}</div></div>
+  ${fil || q && all > 300 ? `<small class="mut" style="display:block">Найдено: ${all}${all > 300 ? ' · показаны последние 300' : ''}</small>` : ''}${srv}<div class="lines ${is('les') ? '' : 'pl'} sl">${html || `<p class="mut" style="margin-top:20px">${q ? cnt.a ? 'За это время ничего не нашлось.' : 'Ничего не нашлось.' : 'Операций нет.'}</p>`}</div></div>
   <button class="fab plus" onclick="openTx()" aria-label="Добавить">${ic('plus')}</button>`;
 }
 // «Обзор»: spending, income and savings are always on the screen together; a tap on a figure opens its details.
@@ -914,7 +1023,7 @@ function addCur() { form('Новая валюта', [{ k: 'c', label: 'Код (�
 /* ---------- generic form sheet ---------- */
 let formCb = null, formDel = null;
 function form(title, fields, onSave, onDelete, delLabel, note, saveLabel) {
-  formCb = onSave; formDel = onDelete; $('#sheet').classList.remove('calc');
+  formCb = onSave; formDel = onDelete; $('#sheet').classList.remove('calc', 'ask');
   const grid = (f, list, draw) => `<div class="fld col"><label>${esc(f.label)}</label><input type="hidden" data-k="${f.k}" value="${att(f.value)}"><div class="pg">${list.map(v => `<button type="button" class="${v === f.value ? 'on' : ''}" onclick="pickOpt(this,'${v}')" ${draw(v)}</button>`).join('')}</div></div>`;
   $('#sheetBody').innerHTML = `<div class="r"><button class="ib" onclick="closeSheet()" aria-label="Закрыть">${ic('x')}</button><b class="cut">${esc(title)}</b><span class="ib"></span></div><div class="card" style="margin-top:12px;padding:2px 18px">${fields.map(f => f.icons ? grid(f, f.icons, v => `>${ic(v)}`) : f.colors ? grid(f, f.colors, v => `style="background:${v}">`) : `<div class="fld"><label>${esc(f.label)}</label>${f.options
     ? `<select data-k="${f.k}">${f.options.map(([v, n]) => `<option value="${att(v)}" ${String(v) === String(f.value) ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>`
@@ -928,7 +1037,7 @@ function pickOpt(el, v) { el.closest('.fld').querySelector('input').value = v; f
 // A date in words ("22 декабря") over the system date picker, whose own text depends on the computer's language.
 const dateBox = (v, js, k, none = 'с самого начала') => `<span class="dbox">${ic('calendar')}<span>${v ? dl(v) : none}</span><input type="date" ${k ? `data-k="${k}"` : ''} value="${v || ''}" onchange="${js}" onclick="try{this.showPicker()}catch(e){}"></span>`;
 function formSave() { const v = {}; document.querySelectorAll('#sheetBody [data-k]').forEach(e => v[e.dataset.k] = e.value); formCb(v); }
-function closeSheet(pop) { const n = depth, was = $('#sheet').classList.contains('on'); depth = 0; $('#sheet').classList.remove('on', 'calc'); $('#sheetBody').innerHTML = ''; tint(); if (was && !pop && history.state?.sheet) { popSkip++; history.go(-n); } }
+function closeSheet(pop) { const n = depth, was = $('#sheet').classList.contains('on'), f = F; F = null; depth = 0; $('#sheet').classList.remove('on', 'calc', 'ask'); $('#sheetBody').innerHTML = ''; tint(); if (was && !pop && history.state?.sheet) { popSkip++; history.go(-n); } if (was && f && !f.done) draftClosed(f); }
 const curOpts = () => [...new Set([BASE, 'USD', ...S.settings.curs, ...S.accounts.map(a => a.cur), 'ETH', 'BTC', 'USDT'])].map(c => [c, c]);
 const accOpts = keep => live(S.accounts).filter(a => !a.h || a.id === keep).sort(byOrder).map(a => [a.id, a.name]);
 function catOpts(type, keep) { const all = live(S.cats).filter(c => c.type === type && (!c.h || c.id === keep || catMap.get(keep)?.parent === c.id)), out = []; for (const p of all.filter(c => !c.parent || !catMap.has(c.parent)).sort(byOrder)) { out.push([p.id, p.name]); for (const c of all.filter(c => c.parent === p.id).sort(byOrder)) out.push([c.id, '   ' + p.name + ' / ' + c.name]); } return out; }
@@ -944,7 +1053,7 @@ function editAcc(id) {
     if (a && !!v.h !== !!a.h) o.h = v.h ? 1 : 0;
     if (a) Object.assign(a, o); else S.accounts.push({ id: uid(), ...o });
     save(); closeSheet(); runDep(); render(); if (CRYPTO[v.cur]) fetchRates();
-  }, a && (() => { if (used) return toast('На счёте есть операции — удалить нельзя, но можно скрыть'); if (!confirm('Удалить счёт «' + a.name + '»?')) return; a.x = 1; a.u = Date.now(); save(); closeSheet(); render(); }), '', (a?.dep ? 'Проценты начисляются сами в последний день месяца. ' + (f => f ? `За ${monthName(f.next.d).toLowerCase()} будет +${money(Math.round(f.next.v), a.cur)}, в конце вклада ${money(Math.round(f.end), a.cur)}. ` : '')(depForecast(a)) : '') + (used ? 'Валюту этого счёта сменить нельзя: на нём уже есть операции в ' + a.cur + '. Для другой валюты создайте новый счёт.' : ''));
+  }, a && (() => { if (used) return toast('На счёте есть операции — удалить нельзя, но можно скрыть'); drop('accounts', a, a.name); }), '', (a?.dep ? 'Проценты начисляются сами в последний день месяца. ' + (f => f ? `За ${monthName(f.next.d).toLowerCase()} будет +${money(Math.round(f.next.v), a.cur)}, в конце вклада ${money(Math.round(f.end), a.cur)}. ` : '')(depForecast(a)) : '') + (used ? 'Валюту этого счёта сменить нельзя: на нём уже есть операции в ' + a.cur + '. Для другой валюты создайте новый счёт.' : ''));
 }
 function editCat(id, type, parent) {
   const c = id && catMap.get(id); type = c?.type || type || 'exp'; const kids = c && S.cats.some(x => !x.x && x.parent === id), top = !(c ? c.parent : parent);
@@ -960,8 +1069,8 @@ function editCat(id, type, parent) {
 function delCat(id) {
   const c = catMap.get(id), kids = live(S.cats).filter(x => x.parent === id).length, txs = S.tx.filter(t => !t.x && t.cat === id), recs = live(S.rec).filter(r => r.cat === id);
   if (kids) return toast('Сначала удалите или перенесите подкатегории: ' + kids);
-  const done = to => { const u = Date.now(); for (const o of [...txs, ...recs]) { o.cat = to; o.u = u; } for (const r of S.rules || []) if (r.cat === id) { if (to) r.cat = to; else r.x = 1; r.u = u; } c.x = 1; c.u = u; save(); closeSheet(); render(); toast(txs.length ? 'Удалено, операций перенесено: ' + txs.length : 'Удалено'); };
-  if (!txs.length && !recs.length) { if (confirm('Удалить «' + c.name + '»?')) done(''); return; }
+  const done = to => { const u = Date.now(), K = [...keep('tx', txs.map(t => t.id)), ...keep('rec', recs.map(r => r.id)), ...keep('rules', (S.rules || []).filter(r => r.cat === id).map(r => r.id)), ...keep('cats', [id])]; for (const o of [...txs, ...recs]) { o.cat = to; o.u = u; } for (const r of S.rules || []) if (r.cat === id) { if (to) r.cat = to; else r.x = 1; r.u = u; } c.x = 1; c.u = u; save(); closeSheet(); render(); toast('Удалено', 'Вернуть', () => undo(K, 'Возвращено'), txs.length ? 'операций перенесено: ' + txs.length : c.name); };
+  if (!txs.length && !recs.length) return done('');
   form('Удалить «' + c.name + '»', [{ k: 'to', label: 'Операции перенести в', value: c.parent || '', options: [['', 'выберите'], ...catOpts(c.type).filter(([v]) => v !== id)] }], v => v.to ? done(v.to) : toast('Выберите, куда перенести'), null, '', 'В этой категории операций: ' + txs.length + (recs.length ? ', подписок: ' + recs.length : '') + '. Они не пропадут, а перейдут в выбранную категорию.', 'Перенести и удалить');
 }
 function editRec(id) {
@@ -972,7 +1081,7 @@ function editRec(id) {
     const o = { name: v.name.trim(), amt, acc: v.acc, cat: v.cat, every: v.every, next: v.next, day: +v.next.slice(8), active: v.active === '1', u: Date.now() }; if (v.man) o.man = 1; else if (r) delete r.man;
     if (r) Object.assign(r, o); else S.rec.push({ id: uid(), ...o });
     save(); closeSheet(); runRec(); render();
-  }, r && (() => { r.x = 1; r.u = Date.now(); save(); closeSheet(); render(); }), 'Удалить');
+  }, r && (() => drop('rec', r, r.name)), 'Удалить');
 }
 
 /* ---------- transaction sheet: calculator ---------- */
@@ -996,7 +1105,7 @@ function openTx(id, type, cat) {
     a = a || accs.find(x => x.id === L.lastAcc) || accs[0];
     F = { id: null, t: tt, acc: a.id, cur: a.cur, expr: '', debit: '', manual: false, to: (accs.find(x => x.id !== a.id) || a).id, toAmt: '', manualTo: false, cat: cat || '', d: today(), note: '', rep: '', pick: false };
   }
-  drawTx();
+  F.k = uid(); F.was = sig(F); drawTx();
 }
 function drawPick() {
   const type = F.t === 'i' ? 'inc' : 'exp';
@@ -1031,7 +1140,7 @@ function drawTx() {
   ${K('×', null, 'op')}${K('4')}${K('5')}${K('6')}${isX ? '<span></span>' : `<span class="cu">${cs}${ic('chevron-down')}${over('setCur(this.value)', curs.map(x => [x, sym(x) === x ? x : x + ' · ' + sym(x)]), F.cur)}</span>`}
   ${K('-', '−', 'op')}${K('1')}${K('2')}${K('3')}${K('ok', ic('check'), 'ok')}
   ${K('+', null, 'op')}${K('0', null, 'zero')}${K(',')}</div>`;
-  $('#sheet').classList.add('calc'); sheetOpen(); if (F.pop && !calm()) anim($('#sheetBody x-l'), [{ transform: 'translateY(45%) scale(.7)', opacity: 0 }, { transform: 'none', opacity: 1 }], 170); F.pop = false; const s = $('#sheetBody .subs'); if (s) { s.scrollLeft = sx; const on = s.querySelector('.on'); if (on) { const p = s.getBoundingClientRect(), q = on.getBoundingClientRect(); if (q.left < p.left || q.right > p.right) s.scrollLeft += q.left - p.left - 24; } }
+  $('#sheet').classList.remove('ask'); $('#sheet').classList.add('calc'); sheetOpen(); if (F.pop && !calm()) anim($('#sheetBody x-l'), [{ transform: 'translateY(45%) scale(.7)', opacity: 0 }, { transform: 'none', opacity: 1 }], 170); F.pop = false; const s = $('#sheetBody .subs'); if (s) { s.scrollLeft = sx; const on = s.querySelector('.on'); if (on) { const p = s.getBoundingClientRect(), q = on.getBoundingClientRect(); if (q.left < p.left || q.right > p.right) s.scrollLeft += q.left - p.left - 24; } }
 }
 // The chip with the plane: the trip chosen by hand, or the one the app finds by the category and the date.
 const tripNow = () => F.trip ?? tripAuto({ t: 'e', cat: F.cat, d: F.d });
@@ -1070,6 +1179,7 @@ addEventListener('keydown', e => { // desktop: type the amount on the keyboard
 function saveTx() {
   const no = m => { toast(m); return false; }, a = accMap.get(F.acc), amount = pn(F.amount); if (!(amount > 0)) return no('Введите сумму'); if (!F.d) return no('Укажите дату');
   const old = F.id && S.tx.find(x => x.id === F.id), t = old || { id: uid(), ts: Date.now() }; // looked up again: a sync may have replaced the record meanwhile
+  const K = [...keep('tx', [t.id]), ...keep('rec', S.rec.filter(r => r.man && !r.x).map(r => r.id))], was = K[0][2];
   if (F.t === 'x') {
     const ta = pn(F.toAmt); if (F.to === F.acc) return no('Выберите другой счёт'); if (!(ta > 0)) return no('Введите сумму поступления');
     Object.assign(t, { t: 'x', acc: F.acc, amt: amount, to: F.to, toAmt: ta }); delete t.cat; delete t.k; delete t.orig;
@@ -1081,10 +1191,11 @@ function saveTx() {
     if (foreign) t.orig = { a: amount, c: F.cur }; else delete t.orig;
   }
   t.d = F.d; t.note = F.note.trim(); if (F.t !== 'e') delete t.trip; else if (F.trip !== undefined) { if (F.trip === tripAuto(t)) delete t.trip; else t.trip = F.trip || '-'; } t.u = Date.now(); if (!old) { S.tx.push(t); month = t.d.slice(0, 7); }
-  if (F.rep && !old && F.t === 'e') S.rec.push({ id: uid(), name: t.note || catName(t.cat), acc: t.acc, amt: t.amt, cat: t.cat, every: F.rep, day: +t.d.slice(8), next: nextDate(t.d, F.rep, +t.d.slice(8)), active: true, u: Date.now() });
-  L.lastAcc = F.acc; saveL(); save(); const rep = F.rep; closeSheet(); render(); toast(rep ? 'Сохранено, повтор настроен' : 'Сохранено'); return true;
+  if (F.rep && !old && F.t === 'e') K.push(['rec', S.rec[S.rec.push({ id: uid(), name: t.note || catName(t.cat), acc: t.acc, amt: t.amt, cat: t.cat, every: F.rep, day: +t.d.slice(8), next: nextDate(t.d, F.rep, +t.d.slice(8)), active: true, u: Date.now() }) - 1].id, null]);
+  L.lastAcc = F.acc; F.done = true; if (L.draft?.f.k === F.k) delete L.draft; saveL(); save(); const rep = F.rep; render(); if (was && offerSame(was, t, K)) { F = null; return true; }
+  closeSheet(); toast(rep ? 'Записано с повтором' : old ? 'Сохранено' : 'Записано', 'Отменить', () => undo(K, 'Отменено'), opLine(t)); return true;
 }
-function delTx() { const t = S.tx.find(x => x.id === F.id); if (!t || !confirm('Удалить эту операцию?')) return; t.x = 1; t.u = Date.now(); save(); closeSheet(); render(); toast('Удалено'); }
+function delTx() { const t = S.tx.find(x => x.id === F.id); if (t) drop('tx', t, opLine(t)); }
 
 /* ---------- file import / export ---------- */
 function pickFile() { $('#file').value = ''; $('#file').click(); }
@@ -1206,7 +1317,7 @@ document.addEventListener('click', e => {
 });
 
 /* ---------- start ---------- */
-const APPV = 25;
+const APPV = 26;
 let swReg = null, newVer = 0;
 // A new version is in place: reopen as soon as nothing is being typed or sent. (It used to wait for "the next start", which on a phone may not come for days.)
 function takeUpdate() { if (!newVer || syncing || $('#sheet').classList.contains('on')) return; clearInterval(newVer); newVer = 0; flush().then(() => location.reload()); }
@@ -1220,8 +1331,8 @@ async function checkUpdate() {
   applyLook();
   try { const d = await dbGet('state'); if (d) S = Object.assign(S, d); } catch (e) { toast('Хранилище недоступно: ' + e.message); }
   if (L.tok && L.tok.e > Date.now() + 60000) { gTok = L.tok.t; gExp = L.tok.e; }
-  reindex(); lock(); runRec(); await loadImp(); keepTeam(); render(); remind();
-  $('#stmt').onchange = e => { const f = e.target.files[0]; if (f) onStmtFile(f); };
+  reindex(); lock(); runRec(); await loadImp(); keepTeam(); render(); remind(); await arrive();
+  $('#stmt').onchange = e => stmtFiles(e.target.files);
   if (Date.now() - (S.ratesAt || 0) > 6 * 3600e3) fetchRates();
   if (tokOk()) syncNow(false); else if (L.lastSync && !L.noAuto) loadGis().catch(() => { });
   if (S.accounts.length) navigator.storage?.persist?.().catch(() => { }); // ask the browser not to clear the data when space is low
@@ -1305,5 +1416,5 @@ function editDebt(id, type, who) {
     const o = { t: v.t, who: v.who.trim(), acc: v.acc, amt: n, k: r2(conv(n, a.cur, BASE)), d: v.d, note: v.note.trim(), u: Date.now() };
     if (t) { Object.assign(t, o); delete t.cat; } else S.tx.push({ id: uid(), ts: Date.now(), ...o });
     L.lastAcc = v.acc; saveL(); save(); closeSheet(); if (view !== 'debts') view = 'debts'; sub = o.who.toLowerCase(); render(); toast('Сохранено');
-  }, t && (() => { if (!confirm('Удалить эту запись о долге?')) return; t.x = 1; t.u = Date.now(); save(); closeSheet(); render(); }));
+  }, t && (() => drop('tx', t, opLine(t))));
 }
