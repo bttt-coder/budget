@@ -240,7 +240,7 @@ function txRow(t) {
   const a = accMap.get(t.acc), c = catMap.get(t.cat);
   if (DEBT[t.t]) return `<button class="tx" onclick="editDebt('${t.id}')">${box('heart-handshake')}<div class="n">${DEBT[t.t][0]}: ${esc(t.who)}<small>${esc([t.note, a?.name].filter(Boolean).join(' · '))}</small></div><div class="a ${DEBT[t.t][1] > 0 ? 'pos' : ''}">${DEBT[t.t][1] > 0 ? '+' : '−'}${money(t.amt, a?.cur)}</div></button>`;
   if (t.t === 'x') { const b = accMap.get(t.to); return `<button class="tx" onclick="openTx('${t.id}')">${box('arrows-exchange')}<div class="n">${esc(a?.name)} → ${esc(b?.name)}<small>${esc(t.note || 'Обмен')}</small></div><div class="a">${money(t.amt, a?.cur)}<small>${money(t.toAmt, b?.cur)}</small></div></button>`; }
-  const sv = srvT(t), subl = [sv && !(view === 'ops' && fil) ? c.name : '', t.orig ? num(t.orig.a, t.orig.c) + ' ' + sym(t.orig.c) : '', sv && (rawNote(t) || t.note.toLowerCase() === sv.toLowerCase()) ? '' : t.note, a?.name, t.rid || t.sid ? 'подписка' : ''].filter(Boolean).join(' · ');
+  const sv = srvT(t), subl = [sv && !(view === 'ops' && fil) ? c.name : '', t.orig ? num(t.orig.a, t.orig.c) + ' ' + sym(t.orig.c) : '', sv && (rawNote(t) || t.note.toLowerCase() === sv.toLowerCase()) ? '' : t.note, a?.name, t.rid || t.sid ? 'подписка' : '', t.t === 'e' && flowOf(t) === 'i' ? 'доля автора, не расход' : ''].filter(Boolean).join(' · ');
   return `<button class="tx" onclick="openTx('${t.id}')">${catBox(c)}<div class="n">${esc(sv || catName(t.cat))}<small>${esc(subl)}</small></div><div class="a ${t.t === 'i' ? 'pos' : ''}">${t.t === 'i' ? '+' : '−'}${money(t.amt, a?.cur)}</div></button>`;
 }
 let teamYear = true;
@@ -312,10 +312,15 @@ const pageW = () => innerWidth < 900 ? Math.min(innerWidth, 560) - 36 : is('stop
 function headIcons() { const s = syncState(); return `<span class="hi"><button class="ib cl ${s[2]}" onclick="tapCloud()" aria-label="${s[3]}" title="${s[3]}">${ic(s[0])}${s[2] === 'pos' ? '' : `<small>${s[1]}</small>`}</button><button class="ib phb" onclick="go('look')" aria-label="Дизайн">${ic('palette')}</button><button class="ib phb" onclick="go('more')" aria-label="Настройки">${ic('user-circle')}</button></span>`; }
 const acts = () => `<div class="acts"><button class="a1" onclick="openTx(null,'e')">Расход</button><button onclick="openTx(null,'i')">Доход</button><button onclick="openTx(null,'x')">Обмен</button></div>`;
 function monthLine() { const o = savedIn(month), m = 'в ' + MONTHS_IN[+month.slice(5) - 1]; return !o.i && !o.e ? m + ' записей ещё нет' : o.s >= 0 ? `${m} отложили ${mv(o.s)}` : `${m} потратили ${mv(o.e)}`; }
+// Someone else's share: an expense category can carry share = the income category the money came through (stock sites pay everything to the owner, the authors take their part).
+// Such a payout leaves the account but is not an expense: it is taken off that income.
+const shareOf = c => { const p = c?.type === 'exp' && c.share && catMap.get(c.share); return p && !p.x ? p.id : ''; };
+const flowOf = t => t.t === 'e' && shareOf(catMap.get(t.cat)) ? 'i' : t.t, sval = t => t.t === 'e' && flowOf(t) === 'i' ? -val(t) : val(t);
+const groupOf = t => { const c = catMap.get(t.cat); return shareOf(c) || topOf(c)?.id || t.cat; }, SHARE = 'share', kidName = q => q === SHARE ? 'Доли авторов' : catMap.get(q)?.name || 'Без категории', kidIcon = q => q === SHARE ? 'users-group' : catIcon(catMap.get(q));
 // What is usual for a category (and for all together): the average of the six months before the chosen one.
 function usual(type) {
   const [y, m] = month.split('-').map(Number), from = iso(new Date(y, m - 7, 1)).slice(0, 7), tot = new Map(), seen = new Set(); let all = 0;
-  for (const t of S.tx) { if (t.x || t.t !== type) continue; const p = t.d.slice(0, 7); if (p < from || p >= month) continue; seen.add(p); const id = topOf(catMap.get(t.cat))?.id || t.cat, v = val(t); tot.set(id, (tot.get(id) || 0) + v); all += v; }
+  for (const t of S.tx) { if (t.x || flowOf(t) !== type) continue; const p = t.d.slice(0, 7); if (p < from || p >= month) continue; seen.add(p); const id = groupOf(t), v = sval(t); tot.set(id, (tot.get(id) || 0) + v); all += v; }
   const n = seen.size, ok = n >= 3; return { of: id => ok ? (tot.get(id) || 0) / n : 0, all: ok ? all / n : 0 };
 }
 // How many times more than usual; 0 when there is nothing to say.
@@ -324,11 +329,11 @@ const timesTxt = k => !k ? '' : k > 20 ? 'намного больше обычн
 const timesTag = k => !k ? '' : '×' + (k > 20 ? '20+' : String(k).replace('.', ','));
 // Categories of a month or a year, the biggest first. A category with subcategories opens in place, the others show their operations.
 function catLines(type, pre, n) {
-  const { rows, sum } = repGroups(type, pre), us = type === 'e' && pre.length === 7 ? usual(type) : null, when = whenOf(pre), list = (label, ids) => LISTS.push([label + ' · ' + when, ids]) - 1, share = v => { const p = sum ? v / sum * 100 : 0; return (p < 1 ? '<1' : Math.round(p)) + '%'; };
+  const { rows, sum } = repGroups(type, pre), us = type === 'e' && pre.length === 7 ? usual(type) : null, when = whenOf(pre), list = (label, ids) => LISTS.push([label + ' · ' + when, ids]) - 1, share = v => { const p = sum > 0 && v > 0 ? v / sum * 100 : 0; return v < 0 ? '' : (p < 1 ? '<1' : Math.round(p)) + '%'; };
   return rows.slice(0, n || rows.length).map(([id, o]) => {
-    const c = catMap.get(id), name = c?.name || 'Без категории', op = open.has(id), many = o.kids.size > 0, u = us ? us.of(id) : 0, k = timesOf(o.v, u), mx = (us ? Math.max(o.v, u) : rows[0][1].v) * 1.02 || 1;
-    return `<div class="rp"><button class="tx" ${many ? `aria-expanded="${op}"` : ''} onclick="${many ? `tog('${id}')` : `showList(${list(name, o.ids)})`}">${catBox(c)}<div class="n"><span class="nn">${esc(name)}</span>${many ? `<span class="chv">${ic(op ? 'chevron-up' : 'chevron-down')}</span>` : ''}${k ? `<b class="tb">${timesTag(k)}</b><small class="tw">${timesTxt(k)}</small>` : ''}<div class="bar ${k ? 'hot' : ''}" style="--w:${sum ? (o.v / sum * 100).toFixed(1) : 0}%;--v:${(o.v / mx * 100).toFixed(1)}%;--u:${(u / mx * 100).toFixed(1)}%;${catVars(c)}"><i></i>${u ? '<u></u>' : ''}</div></div><div class="a">${mv(o.v)}<small>${share(o.v)}</small></div></button>
-    ${op && many ? [...o.kids].sort((a, b) => b[1].v - a[1].v).map(([q, x]) => `<button class="r kid" onclick="showList(${list(catName(q), x.ids)})"><span class="cut">${ic(catIcon(catMap.get(q)))} ${esc(catMap.get(q)?.name)}</span><span>${mv(x.v)}</span></button>`).join('') + `<button class="r kid mut" onclick="showList(${list(name, o.ids)})"><span>Все операции: ${o.ids.length}</span><span>${ic('chevron-right')}</span></button>` : ''}</div>`;
+    const c = catMap.get(id), name = c?.name || 'Без категории', op = open.has(id), many = o.kids.size > 0, u = us ? us.of(id) : 0, k = timesOf(o.v, u), mx = Math.max(us ? Math.max(o.v, u) : rows[0][1].v, 0) * 1.02 || 1, gone = -(o.kids.get(SHARE)?.v || 0), wd = v => Math.max(0, v).toFixed(1);
+    return `<div class="rp"><button class="tx" ${many ? `aria-expanded="${op}"` : ''} onclick="${many ? `tog('${id}')` : `showList(${list(name, o.ids)})`}">${catBox(c)}<div class="n"><span class="nn">${esc(name)}</span>${many ? `<span class="chv">${ic(op ? 'chevron-up' : 'chevron-down')}</span>` : ''}${k ? `<b class="tb">${timesTag(k)}</b><small class="tw">${timesTxt(k)}</small>` : ''}${gone ? `<small>${nb(['пришло ' + mv(o.v + gone), 'авторам ' + mv(gone)])}</small>` : ''}<div class="bar ${k ? 'hot' : ''}" style="--w:${sum > 0 ? wd(o.v / sum * 100) : 0}%;--v:${wd(o.v / mx * 100)}%;--u:${(u / mx * 100).toFixed(1)}%;${catVars(c)}"><i></i>${u ? '<u></u>' : ''}</div></div><div class="a">${mv(o.v)}<small>${share(o.v)}</small></div></button>
+    ${op && many ? [...o.kids].sort((a, b) => b[1].v - a[1].v).map(([q, x]) => `<button class="r kid" onclick="showList(${list(q === SHARE ? kidName(q) : catName(q), x.ids)})"><span class="cut">${ic(kidIcon(q))} ${esc(kidName(q))}</span><span>${mv(x.v)}</span></button>`).join('') + `<button class="r kid mut" onclick="showList(${list(name, o.ids)})"><span>Все операции: ${o.ids.length}</span><span>${ic('chevron-right')}</span></button>` : ''}</div>`;
   }).join('');
 }
 // Income and spending of every month of the year. A tap opens the month.
@@ -340,9 +345,9 @@ function yearBars() {
 function saveHero(pre, seg) {
   const o = savedIn(pre), neon = is('neon'), run = running(pre), none = !o.i && !o.e, bad = o.s < 0, sv = o.pc == null ? 0 : Math.round(o.pc), money$ = none || bad || neon;
   const [lab, big] = none ? ['Записей нет', mv(0)] : bad ? run ? ['Потратили', mv(o.e)] : ['Перерасход', mv(-o.s)] : neon ? [`Отложили ${sv}% от дохода`, sgn(o.s)] : ['Отложили', sv + '%'];
-  const part = (p, t) => p < 12 ? '' : p < 36 ? p + '%' : t + ' ' + p + '%', word = none ? 'пока пусто' : o.i > 0 ? run ? 'доходов пока меньше' : 'доходов меньше, чем расходов' : run ? 'доходов пока нет' : 'доходов не было';
+  const part = (p, t) => p < 12 ? '' : p < (innerWidth >= 900 && innerWidth < 1100 ? 46 : 36) ? p + '%' : t + ' ' + p + '%', word = none ? 'пока пусто' : o.i > 0 ? run ? 'доходов пока меньше' : 'доходов меньше, чем расходов' : o.i < 0 ? 'доход с минусом' : run ? 'доходов пока нет' : 'доходов не было';
   return `<div class="hero lime sh"><div class="r">${seg || ''}${monthNav()}</div><div class="sl"><div class="g ${neon ? '' : 'fit'} sv ${money$ ? 'm' : ''}"><span>${lab}</span> <b class="${neon ? 'fit' : ''}">${big}</b></div>
-  <div class="r io"><button onclick="repType='i';go('rep')">Доходы <b>${mv(o.i)}</b></button><button onclick="repType='e';go('rep')">Расходы <b>${mv(o.e)}</b></button></div>
+  <div class="r io"><button onclick="repType='i';go('rep')">Доходы <b>${mv(o.i)}</b></button><button onclick="repType='e';go('rep')">Расходы <b>${mv(o.e)}</b></button></div>${minusWhy(o)}
   <div class="spl">${none || bad ? `<i style="width:100%">${word}</i>` : `<i style="width:${100 - sv}%">${part(100 - sv, 'потратили')}</i><u>${part(sv, 'отложили')}</u>`}</div>
   ${neon && !none && !bad ? '' : `<div class="r hf"><span>${bad && run ? 'месяц ещё не закончился' : 'доходы минус расходы'}</span><b>${sgn(o.s)}</b></div>`}</div></div>`;
 }
@@ -351,9 +356,9 @@ const axis = v => L.hide ? '' : v >= 1e6 ? num(v / 1e6) + ' млн' : v >= 1000 
 // How the month's spending grew day by day, against a usual month.
 function climb(type, W, H) {
   const [y, m] = month.split('-').map(Number), n = new Date(y, m, 0).getDate(), day = Array(n + 1).fill(0), us = usual(type).all; let last = running(month) ? +today().slice(8) : month > today().slice(0, 7) ? 1 : n;
-  for (const t of S.tx) if (!t.x && t.t === type && t.d.startsWith(month)) { const k = +t.d.slice(8); day[k] += val(t); if (k > last) last = k; }
+  for (const t of S.tx) if (!t.x && flowOf(t) === type && t.d.startsWith(month)) { const k = +t.d.slice(8); day[k] += sval(t); if (k > last) last = k; }
   const run = []; let s = 0; for (let i = 1; i <= last; i++) run.push(s += day[i]);
-  const top = Math.max(s, us, 1), st = niceStep(top / 3), l = 52, x = i => l + i * (W - l - 12) / (n - 1), Y = v => H - 26 - v / (top * 1.08) * (H - 40), ticks = []; for (let v = 0; v <= top * 1.08; v += st) ticks.push(v);
+  const top = Math.max(s, us, 1), st = niceStep(top / 3), l = 52, x = i => l + i * (W - l - 12) / (n - 1), Y = v => H - 26 - Math.max(0, v) / (top * 1.08) * (H - 40), ticks = []; for (let v = 0; v <= top * 1.08; v += st) ticks.push(v);
   let p = `M${x(0).toFixed(1)},${Y(run[0]).toFixed(1)}`; run.forEach((v, i) => { if (i) p += `H${x(i).toFixed(1)}V${Y(v).toFixed(1)}`; }); const e = run.length - 1, over = s > us;
   return `<svg class="ch" viewBox="0 0 ${W} ${H}" role="img" aria-label="Как росли ${type === 'i' ? 'доходы' : 'расходы'} за месяц"><defs><linearGradient id="clg" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="var(--bar)" stop-opacity=".28"/><stop offset="1" stop-color="var(--bar)" stop-opacity="0"/></linearGradient></defs>${ticks.map(v => `<line x1="${l}" x2="${W}" y1="${Y(v)}" y2="${Y(v)}" class="gl"/><text x="${l - 8}" y="${Y(v) + 4}" text-anchor="end">${axis(v)}</text>`).join('')}<path d="${p}V${H - 26}H${x(0)}Z" fill="url(#clg)"/>${us ? `<line x1="${l}" x2="${W}" y1="${Y(us)}" y2="${Y(us)}" class="us"/><text x="${over ? W - 4 : l + 6}" y="${Y(us) + (over ? 17 : -8)}" text-anchor="${over ? 'end' : 'start'}" class="ut">обычный месяц ${mv(us)}</text>` : ''}<path d="${p}" class="ln"/><circle cx="${x(e)}" cy="${Y(run[e])}" r="6" class="dt"/>${[1, 10, 20, n].map((d, i) => `<text x="${x(d - 1)}" y="${H - 7}" text-anchor="${i === 3 ? 'end' : i ? 'middle' : 'start'}">${d}${i ? '' : ' ' + MONTHS_OF[m - 1]}</text>`).join('')}</svg>`;
 }
@@ -371,7 +376,7 @@ function segBar(rows, sum, of, cls) {
 }
 function flowCard(pre, seg) {
   const o = savedIn(pre), { rows, sum } = repGroups('e', pre), mx = Math.max(o.i, o.e, 1);
-  return `<div class="card fl"><div class="r">${seg || ''}${monthNav()}</div><div class="sl"><button class="r" onclick="repType='i';go('rep')"><span>Доходы</span><b class="${o.i ? 'pos' : 'mut'}">${mv(o.i)}</b></button><div class="inb"><i style="width:${o.i / mx * 100}%"></i></div><button class="r" onclick="repType='e';go('rep')"><span>Расходы</span><b>${mv(o.e)}</b></button>${segBar(rows, sum, mx)}<div class="r hf"><span class="mut">${o.s < 0 && running(pre) ? 'месяц ещё не закончился' : 'доходы минус расходы'}</span><b class="${o.s < 0 ? 'neg' : 'pos'}">${sgn(o.s)}</b></div></div></div>`;
+  return `<div class="card fl"><div class="r">${seg || ''}${monthNav()}</div><div class="sl"><button class="r" onclick="repType='i';go('rep')"><span>Доходы</span><b class="${o.i > 0 ? 'pos' : 'mut'}">${mv(o.i)}</b></button><div class="inb"><i style="width:${Math.max(0, o.i) / mx * 100}%"></i></div>${minusWhy(o)}<button class="r" onclick="repType='e';go('rep')"><span>Расходы</span><b>${mv(o.e)}</b></button>${segBar(rows, sum, mx)}<div class="r hf"><span class="mut">${o.s < 0 && running(pre) ? 'месяц ещё не закончился' : 'доходы минус расходы'}</span><b class="${o.s < 0 ? 'neg' : 'pos'}">${sgn(o.s)}</b></div></div></div>`;
 }
 
 /* ---------- «Счета» ---------- */
@@ -392,7 +397,7 @@ function accsHero({ bal, accs, M, total, diff, admin }) {
   const e = repGroups('e', month), inc = monthStats('i', month).sum;
   return `<div class="acg"><div><div class="hero"><div class="r"><span class="hl">Все деньги</span>${headIcons()}</div><div class="g fit xl">${mv(total)}</div><div class="hs">${monthLine()}</div>${acts()}</div>
   <div class="ac">${accs.map(card).join('')}</div>${diff}</div>
-  <div><div class="deskb">${saveHero(month)}</div><button class="r lh phb" onclick="repType='e';repYear=false;go('rep')"><b>Расходы, ${monthName(month).toLowerCase()}</b><b>${mv(e.sum)}</b></button><button class="r lh2 phb" onclick="repType='i';repYear=false;go('rep')"><span>Доходы</span><b class="${inc ? 'pos' : ''}">${mv(inc)}</b></button>
+  <div><div class="deskb">${saveHero(month)}</div><button class="r lh phb" onclick="repType='e';repYear=false;go('rep')"><b>Расходы, ${monthName(month).toLowerCase()}</b><b>${mv(e.sum)}</b></button><button class="r lh2 phb" onclick="repType='i';repYear=false;go('rep')"><span>Доходы</span><b class="${inc > 0 ? 'pos' : ''}">${mv(inc)}</b></button>
   <div class="lines col2 cut6 sl">${catLines('e', month, 12) || '<p class="mut">За этот месяц расходов ещё нет.</p>'}</div>${e.rows.length > 6 ? `<button class="btn sec phb" onclick="repType='e';repYear=false;go('rep')">Все категории: ${e.rows.length}</button>` : ''}</div>${admin}</div>`;
 }
 // Bank cards: every currency has its own picture, like on real notes and flags.
@@ -416,7 +421,7 @@ function accsCards({ bal, accs, M, total, diff, admin }) {
 let showAll = false;
 function monthStats(type, pre) {
   const tot = new Map(); let sum = 0;
-  for (const t of S.tx) { if (t.x || t.t !== type || !t.d.startsWith(pre)) continue; const c = catMap.get(t.cat), p = c?.parent && catMap.has(c.parent) ? c.parent : t.cat, v = val(t); tot.set(p, (tot.get(p) || 0) + v); sum += v; }
+  for (const t of S.tx) { if (t.x || flowOf(t) !== type || !t.d.startsWith(pre)) continue; const p = groupOf(t), v = sval(t); tot.set(p, (tot.get(p) || 0) + v); sum += v; }
   return { tot, sum };
 }
 const homeType = () => repType === 'i' ? 'i' : 'e';
@@ -442,7 +447,7 @@ function homeGrid() {
   const pick = new Set(tops.slice().sort((a, b) => rank(a) - rank(b)).slice(0, Math.max(N, tops.filter(c => tot.has(c.id)).length)).map(c => c.id));
   const shown = showAll || tops.length <= Math.max(N, pick.size) + 1 ? tops : tops.filter(c => pick.has(c.id)), more = tops.length - shown.length, big = mv(sum), T = homeTail();
   const cells = shown.map(c => catCell(c, tot.get(c.id) || 0)).join('') + (more > 0 || showAll && tops.length > Math.max(N, pick.size) + 1 ? moreCell(more) : '');
-  const donut = `<button class="dn ${shown.length < 8 ? 'top' : ''}" onclick="${flip}render()" aria-label="Показать ${type === 'e' ? 'доходы' : 'расходы'}">${ring([...tot], sum, 3.6)}<div><div><small class="mut">${type === 'e' ? 'Расходы' : 'Доходы'}</small><div class="g" style="font-size:${big.length > 10 ? 15 : 20}px">${big}</div><small class="${type === 'e' ? 'pos' : 'mut'}">${type === 'e' ? '+' : '−'}${mv(other)}</small></div></div></button>`;
+  const donut = `<button class="dn ${shown.length < 8 ? 'top' : ''}" onclick="${flip}render()" aria-label="Показать ${type === 'e' ? 'доходы' : 'расходы'}">${ring([...tot].filter(([, v]) => v > 0), [...tot.values()].reduce((s, v) => s + Math.max(0, v), 0), 3.6)}<div><div><small class="mut">${type === 'e' ? 'Расходы' : 'Доходы'}</small><div class="g" style="font-size:${big.length > 10 ? 15 : 20}px">${big}</div><small class="${type === 'e' && other >= 0 ? 'pos' : 'mut'}">${sgn(type === 'e' ? other : -other)}</small></div></div></button>`;
   return `<div class="home"><div><div class="hero sm"><div class="r hd"><button class="tt" onclick="go('accs')"><span class="hl">Все счета</span><span class="g fit">${mv(totalAll())}</span></button>${headIcons()}</div>${monthNav()}</div>
   <div class="cg sl">${donut}${cells}</div>
   ${L.lastAcc ? '' : `<small class="mut" style="display:block;text-align:center;margin-top:14px">Нажмите на категорию, чтобы записать ${type === 'e' ? 'расход' : 'доход'}. Круг в центре переключает расходы и доходы.</small>`}
@@ -462,18 +467,18 @@ function otherCats(type, tot) {
 }
 // What is inside a category: its biggest operations, everything, and a button to add one more.
 function inside(id, o, name, n) {
-  const T = o ? o.ids.map(i => S.tx.find(t => t.id === i)).sort((a, b) => val(b) - val(a)) : [], rest = T.slice(n), li = LISTS.push([name + ' · ' + whenOf(month), o ? o.ids : []]) - 1;
-  return `${T.slice(0, n).map(t => { const c = catMap.get(t.cat), sub1 = c && c.id !== id ? c.name : ''; return `<button class="r it" onclick="openTx('${t.id}')"><span class="cut"><b>${esc(opName(t) || sub1 || name)}</b><small>${[dl(t.d), t.note && sub1].filter(Boolean).map(esc).join(' · ')}</small></span><b>${mv(val(t))}</b></button>`; }).join('')}${rest.length ? `<button class="r it" onclick="showList(${li})"><b>Ещё ${rest.length} ${plural(rest.length, 'операция', 'операции', 'операций')}</b><b>${mv(rest.reduce((s, t) => s + val(t), 0))}</b></button>` : ''}`;
+  const T = o ? o.ids.map(i => S.tx.find(t => t.id === i)).sort((a, b) => sval(b) - sval(a)) : [], rest = T.slice(n), li = LISTS.push([name + ' · ' + whenOf(month), o ? o.ids : []]) - 1;
+  return `${T.slice(0, n).map(t => { const c = catMap.get(t.cat), sub1 = c && c.id !== id ? c.name : ''; return `<button class="r it" onclick="openTx('${t.id}')"><span class="cut"><b>${esc(opName(t) || sub1 || name)}</b><small>${[dl(t.d), t.note && sub1].filter(Boolean).map(esc).join(' · ')}</small></span><b>${mv(sval(t))}</b></button>`; }).join('')}${rest.length ? `<button class="r it" onclick="showList(${li})"><b>Ещё ${rest.length} ${plural(rest.length, 'операция', 'операции', 'операций')}</b><b>${mv(rest.reduce((s, t) => s + sval(t), 0))}</b></button>` : ''}`;
 }
 function homeNeon() {
-  const type = homeType(), G = repGroups(type, month), W = pageW(), desk = innerWidth >= 900, T = homeTail(), mx = G.rows[0]?.[1].v || 1;
+  const type = homeType(), G = repGroups(type, month), W = pageW(), desk = innerWidth >= 900, T = homeTail(), mx = Math.max(0, G.rows[0]?.[1].v || 0) || 1;
   const pills = G.rows.map(([id, o], k) => { const c = catMap.get(id), nm = c?.name || 'Без категории', op = open.has(id); return `<div class="np ${k ? '' : 'f'} ${op ? 'op' : ''}"><button class="r" aria-expanded="${op}" onclick="tog('${id}')"><i style="width:${Math.max(desk ? 11 : 12, o.v / mx * 100).toFixed(1)}%;--a:${Math.max(.12, .36 - k * .022).toFixed(3)}"></i><span class="cut">${ic(catIcon(c))} ${esc(nm)}</span><b>${mv(o.v)}</b></button>${op ? `<div class="ins">${inside(id, o, nm, 6)}<button class="btn" onclick="openTx(null,null,'${id}')">${ic('plus')} Записать в «${esc(nm)}»</button></div>` : ''}</div>`; }).join('');
   return `<div class="hn">${sumHead(type, G.sum)}<div class="hng"><div><div class="sl">${climb(type, desk ? Math.max(420, W - 476) : W, desk ? 330 : 176)}</div><div class="deskb">${yearBars()}</div></div><div class="sl">${pills || '<p class="mut">За этот месяц записей ещё нет.</p>'}<button class="btn deskb" onclick="openTx(null,'${type}')">${ic('plus')} Записать ${type === 'e' ? 'расход' : 'доход'}</button></div></div>${otherCats(type, new Map(G.rows))}${T.stmt}${T.due}${T.debts}</div>${FAB}`;
 }
 // A category as a bright pass in a stack; the open one shows its year and its operations.
 function homeStack() {
   const type = homeType(), G = repGroups(type, month), us = usual(type), y = month.slice(0, 4), grid = new Map(), T = homeTail(), cur = +month.slice(5) - 1;
-  for (const t of S.tx) if (!t.x && t.t === type && t.d.startsWith(y)) { const id = topOf(catMap.get(t.cat))?.id || t.cat; if (!grid.has(id)) grid.set(id, Array(12).fill(0)); grid.get(id)[+t.d.slice(5, 7) - 1] += val(t); }
+  for (const t of S.tx) if (!t.x && flowOf(t) === type && t.d.startsWith(y)) { const id = groupOf(t); if (!grid.has(id)) grid.set(id, Array(12).fill(0)); grid.get(id)[+t.d.slice(5, 7) - 1] += sval(t); }
   const mini = id => { const g = grid.get(id) || Array(12).fill(0), mx = Math.max(1, ...g); return `<span class="mi">${g.map((v, k) => `<i class="${k === cur ? 'on' : ''}" title="${MONTHS[k]}: ${mv(v)}"><u style="height:${Math.max(4, v / mx * 100).toFixed(1)}%"></u>${MONTHS[k][0]}</i>`).join('')}</span>`; };
   const pass = ([id, o]) => { const c = catMap.get(id), nm = c?.name || 'Без категории', u = us.of(id), k = timesOf(o.v, u); return `<button class="ps" style="--p:${passColor(c)}" onclick="go('home','${id}')"><span class="r"><span class="pn"><i>${ic(catIcon(c))}</i><b class="cut">${esc(nm)}</b></span>${k ? `<b class="pt deskb">${timesTag(k)}</b>` : ''}<b class="pa phb">${mv(o.v)}</b></span><span class="deskb"><span class="g fit">${mv(o.v)}</span><small>${u >= 1 ? 'обычно ' + mv(u) : '&nbsp;'}</small>${mini(id)}</span></button>`; };
   if (sub && catMap.has(sub)) {
@@ -491,12 +496,13 @@ function vRep() {
   let body = ''; if (type === 's') body = vSave(); else {
     const { rows, sum } = repGroups(type, pre), g = type === 'e' ? repGroups('i', pre) : null, list = (label, ids) => LISTS.push([label + ' · ' + when, ids]) - 1;
     body = `<div class="r lh"><b>${type === 'e' ? 'Расходы' : 'Доходы'}, ${when.toLowerCase()}</b><b>${mv(sum)}</b></div>${is('neon') && type === 'e' && !repYear ? '<small class="mut">белая метка: обычный месяц</small>' : ''}<div class="lines ${is('karty') ? 'card' : ''}">${catLines(type, pre) || '<p class="mut">За этот период данных нет.</p>'}</div>
-    ${g ? `<div class="card inc"><button class="r" onclick="repType='i';render()"><b>Доходы</b><b class="${g.sum ? 'pos' : 'mut'}">${g.sum ? '+' : ''}${mv(g.sum)} ${ic('chevron-right')}</b></button>${g.rows.map(([id, o]) => { const c = catMap.get(id), nm = c?.name || 'Без категории', p = g.sum ? o.v / g.sum * 100 : 0; return `<button class="r kid" onclick="showList(${list(nm, o.ids)})"><span class="cut">${ic(c ? catIcon(c) : 'dots')} ${esc(nm)}</span><span>${mv(o.v)} <small class="mut">${p < 1 ? '<1' : Math.round(p)}%</small></span></button>`; }).join('') || '<small class="mut" style="display:block;margin-top:6px">За этот период доходов ещё нет.</small>'}</div>` : ''}
+    ${g ? `<div class="card inc"><button class="r" onclick="repType='i';render()"><b>Доходы</b><b class="${g.sum > 0 ? 'pos' : 'mut'}">${g.sum > 0 ? '+' : ''}${mv(g.sum)} ${ic('chevron-right')}</b></button>${g.rows.map(([id, o]) => { const c = catMap.get(id), nm = c?.name || 'Без категории', p = g.sum > 0 && o.v > 0 ? o.v / g.sum * 100 : 0; return `<button class="r kid" onclick="showList(${list(nm, o.ids)})"><span class="cut">${ic(c ? catIcon(c) : 'dots')} ${esc(nm)}</span><span>${mv(o.v)} <small class="mut">${p < 1 ? '<1' : Math.round(p)}%</small></span></button>`; }).join('') || '<small class="mut" style="display:block;margin-top:6px">За этот период доходов ещё нет.</small>'}</div>` : ''}
     <small class="mut" style="display:block;margin-top:10px">Нажмите на строку, чтобы увидеть операции. Суммы в других валютах пересчитаны по курсу на день записи.</small>`;
   }
   return `<div class="cols rev"><div>${is('karty') ? flowCard(pre, seg) : saveHero(pre, seg)}${yearBars()}</div><div>${what}<div class="sl">${body}</div><div class="card" style="padding:2px 18px;margin-top:12px">${setRow('plane', 'Поездки', 'сколько стоила каждая', "go('trips')")}<div class="phb" style="border-top:1px solid var(--line)">${setRow('users-group', 'Команда и выплаты', 'кому и сколько заплачено', "go('team')")}</div></div></div></div>`;
 }
 /* ---------- savings: income minus expenses, and their share of the income ---------- */
+const minusWhy = o => o.i < 0 ? '<small style="display:block;margin:6px 0 10px">Авторам стоков отдали больше, чем пришло за этот период.</small>' : '';
 function savedIn(pre) { const i = monthStats('i', pre).sum, e = monthStats('e', pre).sum; return { i, e, s: i - e, pc: i > 0 ? (i - e) / i * 100 : null }; }
 const sgn = v => (v < 0 ? '−' : '+') + mv(Math.abs(v)), pct = v => v == null || v < -100 ? '—' : (v < 0 ? '−' : '') + Math.abs(Math.round(v)) + '%';
 const running = pre => today().startsWith(pre); // this month or this year: not everything is written yet
@@ -506,7 +512,7 @@ function vSave() {
   const rows = ms.reverse().map(([m, v]) => `<button class="tx" onclick="month='${m}';repYear=false;repType='e';render();$('#main').scrollTop=0"><div class="n">${monthName(m)}${running(m) ? '<span class="mut" style="font-weight:400"> · ещё идёт</span>' : ''}<small>доход ${mv(v.i)} · расход ${mv(v.e)}</small><div class="bar sb0"><i style="width:${Math.abs(v.s) / max * 100}%;background:var(${v.s < 0 ? '--neg' : '--pos'})"></i></div></div><div class="a ${v.s < 0 ? 'neg' : 'pos'}">${sgn(v.s)}<small>${pct(v.pc)}</small></div></button>`).join('');
   return `<div class="card" style="padding:12px 18px;margin-top:12px"><div class="r" style="margin-bottom:2px"><b>По месяцам, ${y}</b><small class="mut">отложили · % от дохода</small></div>${rows || '<p class="mut">В этом году записей нет.</p>'}
   ${ms.length > 1 ? `<div class="tx"><div class="n">Всего за ${y}<small>доход ${mv(yr.i)} · расход ${mv(yr.e)}</small></div><div class="a ${yr.s < 0 ? 'neg' : 'pos'}">${sgn(yr.s)}<small>${pct(yr.pc)}</small></div></div>` : ''}</div>
-  <small class="mut" style="display:block;margin-top:10px">Отложили = доходы минус расходы. Долги, обмен и переводы между своими счетами сюда не входят. Нажмите на месяц, чтобы увидеть его расходы.</small>`;
+  <small class="mut" style="display:block;margin-top:10px">Отложили = доходы минус расходы. Долги, обмен и переводы между своими счетами сюда не входят, доли авторов вычтены из доходов. Нажмите на месяц, чтобы увидеть его расходы.</small>`;
 }
 
 /* ---------- views ---------- */
@@ -533,7 +539,7 @@ function vOps() {
   let list = sortedTx().filter(t => (!fil || fil.ids.has(t.id)) && (!fAcc || t.acc === fAcc || t.to === fAcc));
   if (q) list = list.filter(t => (t.note || '').toLowerCase().includes(q) || (t.who || '').toLowerCase().includes(q) || catName(t.cat).toLowerCase().includes(q)); else if (!fil) list = list.filter(t => t.d.startsWith(month));
   const one = fil && sub, srv = fil && !one && !q && !fAcc ? srvCard(list) : ''; if (one) list = list.filter(t => (srvOf(t.note) || OTHER) === one);
-  const all = list.length, sum = list.reduce((s, t) => s + (t.t === 'e' ? val(t) : 0), 0), inc = list.reduce((s, t) => s + (t.t === 'i' ? val(t) : 0), 0); list = list.slice(0, 300);
+  const all = list.length, sum = list.reduce((s, t) => s + (flowOf(t) === 'e' ? sval(t) : 0), 0), inc = list.reduce((s, t) => s + (flowOf(t) === 'i' ? sval(t) : 0), 0); list = list.slice(0, 300);
   let html = '', day = '';
   for (const t of list) { if (t.d !== day) { day = t.d; html += `<div class="day">${dl(day)}</div>`; } html += txRow(t); }
   return `<div class="nrw"><div class="hero sm"><div class="r"><span class="h">Операции</span>${q || fil ? '' : monthNav()}</div><div class="r io"><span>Расходы <b>${mv(sum)}</b></span><span>Доходы <b>${mv(inc)}</b></span></div></div><div class="sb">${ic('search')}<input class="search" placeholder="Поиск по заметкам и категориям" value="${att(search)}" oninput="search=this.value;clearTimeout(window._s);window._s=setTimeout(()=>{render();const e=document.querySelector('.search');e.focus();e.setSelectionRange(e.value.length,e.value.length)},350)">${search ? `<button class="ib" onclick="search='';render()" aria-label="Очистить">${ic('x')}</button>` : ''}</div>
@@ -546,10 +552,10 @@ function vOps() {
 function repGroups(type, pre) {
   const tot = new Map(); let sum = 0;
   for (const t of S.tx) {
-    if (t.x || t.t !== type || !t.d.startsWith(pre)) continue;
-    const p = topOf(catMap.get(t.cat))?.id || t.cat, v = val(t);
+    if (t.x || flowOf(t) !== type || !t.d.startsWith(pre)) continue;
+    const p = groupOf(t), v = sval(t), q = t.t === 'e' && type === 'i' ? SHARE : t.cat;
     if (!tot.has(p)) tot.set(p, { v: 0, ids: [], kids: new Map() });
-    const o = tot.get(p); o.v += v; o.ids.push(t.id); sum += v; if (p !== t.cat) { const k = o.kids.get(t.cat) || o.kids.set(t.cat, { v: 0, ids: [] }).get(t.cat); k.v += v; k.ids.push(t.id); }
+    const o = tot.get(p); o.v += v; o.ids.push(t.id); sum += v; if (p !== q) { const k = o.kids.get(q) || o.kids.set(q, { v: 0, ids: [] }).get(q); k.v += v; k.ids.push(t.id); }
   }
   return { rows: [...tot].sort((a, b) => b[1].v - a[1].v), sum };
 }
@@ -695,20 +701,20 @@ function teamToggle(id) { const { ids } = teamCats(); setS('team', ids.includes(
 function vTeam() {
   const pre = teamYear ? month.slice(0, 4) : month, { tops, ids } = teamCats(), G = new Map(), when = teamYear ? pre : MONTHS[+month.slice(5) - 1] + ' ' + month.slice(0, 4); let sum = 0;
   const own = (S.settings.people || []).slice().sort((a, b) => b.length - a.length), names = new Map(), freq = new Map();
-  for (const c of live(S.cats)) if (c.parent && ids.includes(c.parent) && !SERVICES.test(c.name) && !WORK.test(c.name)) { const w = noteWords(c.name)[0]; if (w) names.set(lat(w), w); }
+  for (const c of live(S.cats)) if (c.parent && ids.includes(c.parent) && !SERVICES.test(c.name) && !WORK.test(c.name) && !/выкуп/i.test(c.name)) { const w = noteWords(c.name)[0]; if (w) names.set(lat(w), w); }
   for (const t of S.tx) { const tc = catMap.get(t.cat); if (t.x || t.t !== 'e' || !(ids.includes(t.cat) || tc && ids.includes(tc.parent) && WORK.test(tc.name)) || SERVICES.test(t.note || '')) continue; for (const w of new Set(noteWords(t.note))) if (/^[A-ZА-ЯЁ]/.test(w)) { const f = freq.get(lat(w)) || freq.set(lat(w), { n: 0, by: {} }).get(lat(w)); f.n++; f.by[w] = (f.by[w] || 0) + 1; } }
   for (const [k, f] of freq) if (f.n >= 2 && !names.has(k)) names.set(k, Object.entries(f.by).sort((a, b) => b[1] - a[1])[0][0]);
   const personOf = note => { const n = ' ' + lat(note || ''); for (const p of own) if (n.includes(' ' + lat(p))) return p; for (const w of noteWords(note)) if (names.has(lat(w))) return names.get(lat(w)); return SERVICES.test(note || '') ? SVC : 'Без имени'; };
   for (const t of S.tx) {
     if (t.x || t.t !== 'e' || !t.d.startsWith(pre)) continue; const c = catMap.get(t.cat); if (!c) continue;
     const top = topOf(c).id; if (!ids.includes(top)) continue;
-    const known = ' ' + lat(t.note || ''), job = top !== c.id && WORK.test(c.name), name = top !== c.id && !job ? SERVICES.test(c.name) ? SVC : own.find(p => known.includes(' ' + lat(p))) || c.name : personOf(t.note), g = G.get(top) || G.set(top, { v: 0, p: new Map() }).get(top), p = g.p.get(name) || g.p.set(name, { v: 0, ids: [], vid: 0, vv: 0, last: '', w: new Map() }).get(name), v = val(t); if (job) p.w.set(c.name, (p.w.get(c.name) || 0) + v);
-    g.v += v; p.v += v; p.ids.push(t.id); sum += v; if (t.d > p.last) p.last = t.d; const m = /(\d+)\s*(videos?|видео)/i.exec(t.note || ''); if (m) { p.vid += +m[1]; p.vv += v; }
+    const known = ' ' + lat(t.note || ''), job = top !== c.id && WORK.test(c.name), buy = top !== c.id && /выкуп/i.test(c.name), name = buy ? noteWords(t.note).map(x => names.get(lat(x))).find(Boolean) || c.name : top !== c.id && !job ? SERVICES.test(c.name) ? SVC : own.find(p => known.includes(' ' + lat(p))) || c.name : personOf(t.note), g = G.get(top) || G.set(top, { v: 0, sh: 0, p: new Map() }).get(top), p = g.p.get(name) || g.p.set(name, { v: 0, ids: [], vid: 0, vv: 0, last: '', w: new Map() }).get(name), v = val(t); if (job) p.w.set(c.name, (p.w.get(c.name) || 0) + v);
+    g.v += v; if (shareOf(c)) g.sh += v; if (buy) p.buy = (p.buy || 0) + v; p.v += v; p.ids.push(t.id); sum += v; if (t.d > p.last) p.last = t.d; const m = /(\d+)\s*(videos?|видео)/i.exec(t.note || ''); if (m) { p.vid += +m[1]; p.vv += v; }
   }
   const end = n => n === SVC ? 1 : n === 'Без имени' ? 2 : 0; // people first
   const blocks = [...G].sort((a, b) => b[1].v - a[1].v).map(([id, g]) => { const c = catMap.get(id);
-    return `<div class="card" style="padding:12px 18px;margin-bottom:10px"><div class="r" style="margin-bottom:4px"><b>${ic(catIcon(c))} ${esc(c.name)}</b><b>${mv(g.v)}</b></div>${[...g.p].sort((a, b) => end(a[0]) - end(b[0]) || b[1].v - a[1].v).map(([name, p]) => { const pc = g.v ? Math.round(p.v / g.v * 100) : 0, n = p.ids.length, i = LISTS.push([name + ' · ' + when, p.ids]) - 1;
-      return `<button class="tx" onclick="showList(${i})">${box(name === SVC ? 'apps' : 'user')}<div class="n">${esc(name)}<small>${nb([n + ' ' + plural(n, 'выплата', 'выплаты', 'выплат'), 'последняя ' + dm(p.last)])}</small>${p.w.size > 1 ? `<small>${nb([...p.w].sort((a, b) => b[1] - a[1]).map(([k, x]) => esc(k) + ' ' + mv(x)))}</small>` : ''}${p.vid ? `<small>${p.vid} видео, ${mv(p.vv / p.vid)} за видео</small>` : ''}<div class="bar" style="--w:${pc}%;--v:${pc}%;${catVars(c)}"><i></i></div></div><div class="a">${mv(p.v)}<small>${pc || `<1`}%</small></div></button>`; }).join('')}</div>`; }).join('');
+    return `<div class="card" style="padding:12px 18px;margin-bottom:10px"><div class="r" style="margin-bottom:4px"><b>${ic(catIcon(c))} ${esc(c.name)}</b><b>${mv(g.v)}</b></div>${g.sh ? `<small class="mut" style="display:block;margin:-2px 0 6px">из них ${mv(g.sh)} это доли авторов, в расходы не входят</small>` : ''}${[...g.p].sort((a, b) => end(a[0]) - end(b[0]) || b[1].v - a[1].v).map(([name, p]) => { const pc = g.v ? Math.round(p.v / g.v * 100) : 0, n = p.ids.length, i = LISTS.push([name + ' · ' + when, p.ids]) - 1;
+      return `<button class="tx" onclick="showList(${i})">${box(name === SVC ? 'apps' : 'user')}<div class="n">${esc(name)}<small>${nb([n + ' ' + plural(n, 'выплата', 'выплаты', 'выплат'), 'последняя ' + dm(p.last)])}</small>${p.buy && !/^выкуп/i.test(name) ? `<small>из них выкуп файлов ${mv(p.buy)}</small>` : ''}${p.w.size > 1 ? `<small>${nb([...p.w].sort((a, b) => b[1] - a[1]).map(([k, x]) => esc(k) + ' ' + mv(x)))}</small>` : ''}${p.vid ? `<small>${p.vid} видео, ${mv(p.vv / p.vid)} за видео</small>` : ''}<div class="bar" style="--w:${pc}%;--v:${pc}%;${catVars(c)}"><i></i></div></div><div class="a">${mv(p.v)}<small>${pc || `<1`}%</small></div></button>`; }).join('')}</div>`; }).join('');
   return `<div class="nrw"><div class="hero"><div class="r"><span class="phb">${bk('rep')}</span><b class="h">Команда</b><span class="ib phb"></span></div><div class="r" style="margin-top:8px"><span class="seg"><button class="${teamYear ? '' : 'on'}" onclick="teamYear=false;render()">Месяц</button><button class="${teamYear ? 'on' : ''}" onclick="teamYear=true;render()">Год</button></span>${monthNav()}</div>
   <div class="hl" style="margin-top:12px">Всего выплачено</div><div class="g fit xl">${mv(sum)}</div></div>
   ${blocks || '<p class="mut" style="text-align:center">За этот период выплат нет.</p>'}
@@ -790,9 +796,9 @@ function editAcc(id) {
 function editCat(id, type, parent) {
   const c = id && catMap.get(id); type = c?.type || type || 'exp'; const kids = c && S.cats.some(x => !x.x && x.parent === id), top = !(c ? c.parent : parent);
   const parents = [['', '— нет, это главная —'], ...live(S.cats).filter(x => x.type === type && !x.parent && x.id !== id).sort(byOrder).map(x => [x.id, x.name])];
-  form(c ? 'Категория' : top ? 'Новая категория' : 'Новая подкатегория', [{ k: 'name', label: 'Название', value: c?.name || '' }, ...(kids ? [] : [{ k: 'parent', label: 'Входит в', value: c?.parent || parent || '', options: parents }]), { k: 'ic', label: 'Значок', value: c?.ic || (c ? catIcon(c) : ''), icons: ICON_PICK }, ...(top ? [{ k: 'col', label: 'Цвет', value: c?.col || '', colors: HUES }] : []), ...(c ? [{ k: 'h', label: 'Показывать', value: c.h ? '1' : '', options: [['', 'Да'], ['1', 'Нет, скрыть']] }] : [])], v => {
+  form(c ? 'Категория' : top ? 'Новая категория' : 'Новая подкатегория', [{ k: 'name', label: 'Название', value: c?.name || '' }, ...(kids ? [] : [{ k: 'parent', label: 'Входит в', value: c?.parent || parent || '', options: parents }]), { k: 'ic', label: 'Значок', value: c?.ic || (c ? catIcon(c) : ''), icons: ICON_PICK }, ...(type === 'exp' && !kids ? [{ k: 'share', label: 'Считать', value: shareOf(c), options: [['', 'Мой расход'], ...allTops('inc').filter(x => !x.x).map(x => [x.id, 'Чужая доля из «' + x.name + '»'])] }] : []), ...(top ? [{ k: 'col', label: 'Цвет', value: c?.col || '', colors: HUES }] : []), ...(c ? [{ k: 'h', label: 'Показывать', value: c.h ? '1' : '', options: [['', 'Да'], ['1', 'Нет, скрыть']] }] : [])], v => {
     if (!v.name.trim()) return toast('Введите название');
-    const o = { name: v.name.trim(), u: Date.now() }; if (!kids) o.parent = v.parent || null; if (v.ic && (!c || v.ic !== catIcon(c))) o.ic = v.ic; if (v.col) o.col = v.col; if (c && !!v.h !== !!c.h) o.h = v.h ? 1 : 0;
+    const o = { name: v.name.trim(), u: Date.now() }; if (!kids) o.parent = v.parent || null; if (v.ic && (!c || v.ic !== catIcon(c))) o.ic = v.ic; if (v.col) o.col = v.col; if (c && !!v.h !== !!c.h) o.h = v.h ? 1 : 0; if (v.share !== undefined && v.share !== shareOf(c)) o.share = v.share;
     if (c) Object.assign(c, o); else S.cats.push({ id: uid(), type, icon: '', order: 999, ...o });
     save(); closeSheet(); render();
   }, c && (() => delCat(id)));
@@ -861,7 +867,7 @@ function drawTx() {
   const side = foreign ? ['debit', F.t === 'i' ? 'Зачислится' : 'Спишется', F.debit, a.cur] : isX ? ['toAmt', 'Поступит', F.toAmt, b.cur] : null;
   $('#sheetBody').innerHTML = `<div class="r"><button class="ib" onclick="closeSheet()" aria-label="Закрыть">${ic('x')}</button><div class="seg">${[['e', 'Расход'], ['i', 'Доход'], ['x', 'Обмен']].map(([k, n]) => `<button class="${F.t === k ? 'on' : ''}" onclick="fset('t','${k}')">${n}</button>`).join('')}</div>${F.id ? `<button class="ib" onclick="delTx()" aria-label="Удалить">${ic('trash')}</button>` : '<span class="ib"></span>'}</div>
   <div class="ft">${accBox('acc', F.acc, F.t === 'i' ? 'На счёт' : 'Со счёта')}
-  ${isX ? accBox('to', F.to, 'На счёт') : `<button class="fb ${top ? 'cc fl' : ''}" style="${top ? catVars(top) : ''}" onclick="F.pick=true;drawTx()">${ic(top ? catIcon(top) : 'category')}<div><small>${F.t === 'i' ? 'Источник' : 'Категория'}</small><b>${top ? esc(top.name) : 'Выбрать'}</b></div></button>`}</div>
+  ${isX ? accBox('to', F.to, 'На счёт') : `<button class="fb ${top ? 'cc fl' : ''}" style="${top ? catVars(top) : ''}" onclick="F.pick=true;drawTx()">${ic(top ? catIcon(top) : 'category')}<div><small>${F.t === 'i' ? 'Источник' : shareOf(c) ? 'Доля, не расход' : 'Категория'}</small><b>${top ? esc(top.name) : 'Выбрать'}</b></div></button>`}</div>
   ${kids.length ? `<div class="scroll subs">${kids.map(k => `<button class="pill ln2 ${F.cat === k.id ? 'on' : ''}" onclick="F.cat=F.cat==='${k.id}'?'${top.id}':'${k.id}';drawTx()">${esc(k.name)}</button>`).join('')}</div>` : ''}
   <div class="am"><div class="g" style="font-size:${F.expr.length > 12 ? 30 : 52}px">${esc(pretty || '0')} <span class="mut" style="font-size:24px">${cs}</span></div>
   <div class="eq">${hasOp ? `= ${num(amount, F.cur)} ${cs}` : ''}</div>
@@ -1047,7 +1053,7 @@ document.addEventListener('click', e => {
 });
 
 /* ---------- start ---------- */
-const APPV = 20;
+const APPV = 21;
 let swReg = null, newVer = 0;
 // A new version is in place: reopen as soon as nothing is being typed or sent. (It used to wait for "the next start", which on a phone may not come for days.)
 function takeUpdate() { if (!newVer || syncing || $('#sheet').classList.contains('on')) return; clearInterval(newVer); newVer = 0; flush().then(() => location.reload()); }

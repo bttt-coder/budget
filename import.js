@@ -360,6 +360,12 @@ function classify(P) {
   const moveOf = it => it.fx && P.cur === BASE && usd ? { o: usd.id, amt: r2(it.amt / it.fx) } : it.dir === 'out' && /Пополнение депозита/i.test(it.desc) && depo.length === 1 ? { o: depo[0].id, amt: it.amt } : null;
   const moved = S.tx.filter(t => !t.x && t.t === 'x' && !t.id.startsWith('imp:')).map(t => ({ t, n: dayN(t.d) })), small = S.settings.small, inBand = (r, it) => r.lo == null || it.dir === 'out' && it.amt >= r.lo && it.amt <= r.hi;
   const eq = (a, b) => Math.abs(a - b) < 0.011, near = (a, b, p) => Math.abs(a - b) <= p * Math.max(a, b);
+  // Shares are paid about once a month: a sum well above the biggest one of the last year, or a second payment within two weeks, is not the usual share.
+  const oddShare = (it, n) => {
+    if (it.dir !== 'out' || it.own || it.dup || it.auto || it.sub || !it.cat || !shareOf(catMap.get(it.cat))) return false;
+    const v = conv(it.amt, P.cur, BASE), past = S.tx.filter(t => !t.x && t.t === 'e' && t.cat === it.cat && accMap.has(t.acc)).map(t => ({ n: dayN(t.d), v: conv(t.amt, accMap.get(t.acc).cur, BASE) })).filter(p => p.n <= n && p.n > n - 366), top = Math.max(0, ...past.map(p => p.v)); if (past.length < 3) return false;
+    return v > top * 1.25 || v > top * .2 && (past.some(p => p.n >= n - 14 && p.v > top * .1) || P.items.some(o => o !== it && o.dir === 'out' && !o.dup && !o.auto && o.cat === it.cat && dayN(o.d) <= n && dayN(o.d) >= n - 14 && (o.d < it.d || conv(o.amt, P.cur, BASE) < v) && conv(o.amt, P.cur, BASE) > top * .1));
+  };
   for (const it of P.items) {
     it.have = have.has(it.key); if (it.ans || it.have || (P.from && it.d < P.from)) continue;
     const n = dayN(it.d), tt = it.dir === 'out' ? 'elp' : 'irb'; it.dup = it.auto = false; it.dupOf = it.repl = it.sid = ''; delete it.sub; delete it.move;
@@ -384,7 +390,8 @@ function classify(P) {
     }
     if (it.dir === 'in' && it.cat && !it.dup && !it.auto && !it.nodup) { const w = pool.filter(p => !p.used && p.t.t === 'i' && p.t.cat === it.cat && Math.abs(p.n - n) <= 31 && near(conv(p.t.amt, p.c, P.cur), it.amt, .08)).sort((a, b) => Math.abs(a.n - n) - Math.abs(b.n - n))[0]; if (w && w.c === P.cur && eq(w.t.amt, it.amt)) { w.used = true; it.auto = true; } else if (w) { w.used = true; it.dup = true; it.dupOf = [catName(w.t.cat), w.t.note, money(w.t.amt, w.c), dm(w.t.d)].filter(Boolean).join(', '); } }
     if (!it.cat && !it.own && !it.dup && !it.sub && it.dir === 'out' && !toDebtor(it) && small && okCat(small.cat) && conv(it.amt, P.cur, BASE) <= small.max) it.cat = it.guess = small.cat;
-    it.q = !it.own && !it.auto && !it.sub && (it.dup || !it.cat); // unclear: ask the user
+    it.odd = oddShare(it, n) ? 1 : 0;
+    it.q = !it.own && !it.auto && !it.sub && (it.dup || !it.cat || !!it.odd); // unclear: ask the user
     it.on = !it.own && !it.q && !it.auto && !it.sub;
   }
 }
@@ -396,7 +403,7 @@ function impKeep(f) { const y = $('#main').scrollTop; f(); saveImp(); render(); 
 function vImp() {
   if (!IMP) return vMore();
   const all = impList(), qs = all.filter(i => i.q && !i.have), subs = all.filter(i => i.sub && !i.sub.ans && !i.have), list = all.filter(i => !impOpen(i)), a = accMap.get(IMP.acc), on = list.filter(i => i.on && !i.have), n = on.length, left = qs.length + subs.length, sum = on.reduce((s, i) => s + (i.dir === 'out' && !i.move ? i.amt : 0), 0);
-  const qText = i => i.dup ? 'Похоже, это уже записано: ' + esc(i.dupOf || '') : i.dir === 'in' ? 'Это доход или вы сами себе закинули?' : /^Перевод/.test(i.merchant) ? 'Перевод человеку — это расход? В какую категорию?' : 'Куда отнести этот расход?';
+  const qText = i => i.odd && !i.dup ? 'Похоже на долю автора «' + esc(catMap.get(i.cat)?.name) + '», но сумма или день необычные. Это доля или вы дали в долг?' : i.dup ? 'Похоже, это уже записано: ' + esc(i.dupOf || '') : i.dir === 'in' ? 'Это доход или вы сами себе закинули?' : /^Перевод/.test(i.merchant) ? 'Перевод человеку — это расход? В какую категорию?' : 'Куда отнести этот расход?';
   const cnt = f => list.filter(f).length, opts = t => catOpts(t).map(([v, nm]) => `<option value="${v}">${esc(nm.trim())}</option>`).join(''), oe = opts('exp'), oi = opts('inc');
   const badge = i => i.move && !i.have ? (i.auto ? 'уже записано: ' : '') + (i.fx ? 'обмен по курсу ' + num(i.fx) + ', ' : 'на вклад, ') + esc(accMap.get(i.move.o)?.name || '') : i.debt ? '<span class="pos">' + (i.dir === 'in' ? 'вернули долг: ' : 'в долг: ') + esc(i.debt) + '</span>' : i.have ? 'уже загружено' : i.auto ? 'уже записано как подписка' : i.sid && i.repl ? 'подписка, заменит запись приложения' : i.sid ? 'подписка' : i.own ? 'перевод себе' : i.ans === 'skip' ? 'не учитывать' : i.dir === 'in' ? '<span class="pos">поступление</span>' : '';
   setTimeout(() => document.querySelectorAll('#main select[data-k]').forEach(s => { const it = IMP?.items.find(i => i.key === s.dataset.k); if (it) s.value = it.cat; }), 0);
@@ -418,7 +425,7 @@ function vImp() {
     <div class="r"><b class="cut">${esc(i.merchant)}</b>${amt(i)}</div>
     <small class="mut">${dm(i.d)} · ${esc(i.desc.slice(0, 70))}</small>
     <div style="margin:8px 0">${qText(i)}</div>
-    <div class="chips">${i.dup ? `<button class="qb w" onclick="impAns('${i.key}','skip')">Да, уже записано</button><button class="qb" onclick="impAns('${i.key}','new')">Нет, это другая операция</button>` : `<select class="qb w" style="max-width:100%" onchange="impAns('${i.key}','cat',this.value)"><option value="">${i.dir === 'in' ? 'Доход → категория' : 'Расход → категория'}</option>${i.dir === 'out' ? oe : oi}</select>
+    <div class="chips">${i.dup ? `<button class="qb w" onclick="impAns('${i.key}','skip')">Да, уже записано</button><button class="qb" onclick="impAns('${i.key}','new')">Нет, это другая операция</button>` : `${i.odd ? `<button class="qb w" onclick="impAns('${i.key}','cat','${i.cat}')">Да, это доля</button>` : ''}<select class="qb ${i.odd ? '' : 'w'}" style="max-width:100%" onchange="impAns('${i.key}','cat',this.value)"><option value="">${i.dir === 'in' ? 'Доход → категория' : 'Расход → категория'}</option>${i.dir === 'out' ? oe : oi}</select>
     <button class="qb" onclick="impAns('${i.key}','debt')">${i.dir === 'in' ? 'Вернули долг' : 'Дал в долг'}</button><button class="qb" onclick="impAns('${i.key}','own')">Это я себе</button><button class="qb" onclick="impAns('${i.key}','skip')">Не учитывать</button>`}</div></div>`).join('')}` : ''}
   ${left ? '<small class="mut" style="display:block;margin:4px 0 14px">Ответы запоминаются. Можно ответить на часть, закрыть приложение и вернуться позже: вопросы останутся.</small>' : ''}
   <div class="chips" style="margin-bottom:10px"><span class="pill on">К добавлению: ${n}</span><span class="pill">себе: ${cnt(i => i.own)}</span><span class="pill">уже есть: ${cnt(i => i.have || i.auto)}</span></div>
@@ -442,9 +449,9 @@ function impAns(k, how, v) {
     return impKeep(() => { it.debt = who; it.ans = 'debt'; it.q = false; it.on = true; it.cat = ''; });
   }
   if (how === 'new') return impKeep(() => { it.nodup = true; classify(IMP); });
-  const kw = impKw(it), same = how === 'skip' ? [it] : IMP.items.filter(i => i.q && !i.have && !i.dup && i.dir === it.dir && impIn(IMP, i) && impKw(i) === kw);
+  const kw = impKw(it), same = how === 'skip' || it.odd ? [it] : IMP.items.filter(i => i.q && !i.have && !i.dup && i.dir === it.dir && impIn(IMP, i) && impKw(i) === kw);
   for (const i of same) { i.q = false; i.ans = how; if (how === 'cat') { i.cat = v; i.guess = v; i.on = true; } else { i.on = false; if (how === 'own') i.own = true; } }
-  if (how !== 'skip') { impRule(kw, how === 'own' ? 'own' : v); save(); }
+  if (how !== 'skip' && !it.odd) { impRule(kw, how === 'own' ? 'own' : v); save(); }
   impKeep(() => { if (how !== 'skip') IMPS.forEach(classify); });
   if (same.length > 1) toast('Так же отвечено ещё на ' + (same.length - 1));
 }
@@ -467,7 +474,7 @@ function impSave() {
     if (i.move) { const out = i.dir === 'out'; S.tx.push({ id: base.id, t: 'x', d: base.d, ts: base.ts, acc: out ? IMP.acc : i.move.o, to: out ? i.move.o : IMP.acc, amt: out ? base.amt : i.move.amt, toAmt: out ? i.move.amt : base.amt, note: i.fx ? 'Обмен по курсу ' + num(i.fx) : 'Пополнение вклада', src: IMP.bank, u: now }); continue; }
     if (i.debt) { S.tx.push({ ...base, t: i.dir === 'out' ? 'l' : 'r', who: i.debt }); continue; }
     S.tx.push({ ...base, t: i.dir === 'out' ? 'e' : 'i', cat: i.cat, ...(i.orig ? { orig: i.orig } : {}), ...(r ? { sid: r.id } : {}) });
-    if (i.cat !== i.guess && !r) impRule(impKw(i), i.cat);
+    if (i.cat !== i.guess && !r && !i.odd) impRule(impKw(i), i.cat);
   }
   // refused or already recorded: leave a mark so that the next statement does not ask again
   for (const i of all) if (!i.on && !impOpen(i) && !i.own) S.tx.push({ id: i.key, t: 'e', d: i.d, acc: IMP.acc, amt: 0, x: 1, u: now });

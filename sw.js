@@ -1,6 +1,6 @@
 // The app is kept on the device and opens at once, also without internet. A new version (new CACHE name) is downloaded
 // whole in the background and only then replaces the old one, so files of two versions are never mixed.
-const CACHE = 'tmoney-shell-v20';
+const CACHE = 'tmoney-shell-v21';
 const SHELL = ['./', 'index.html', 'app.js', 'import.js', 'icons.js', 'manifest.json', 'icon.svg', 'icon-192.png', 'icon-512.png', 'geo-400.woff', 'geo-700.woff', 'unb-num.woff'];
 const LIBS = ['pdf.min.mjs', 'pdf.worker.min.mjs']; // big and never change: taken from the previous version when it is there
 const lib = async (c, u) => { const have = await caches.match(u); return have ? c.put(u, have) : c.add(new Request(u, { cache: 'reload' })); };
